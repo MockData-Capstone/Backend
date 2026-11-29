@@ -35,7 +35,8 @@ main() {
 
 	setenv APP_TAG "$branch"
 	if [ "$auto" = 1 ]; then
-		docker compose pull -q app
+		# docker compose pull은 compose의 pull_policy(missing)를 따라 이미지가 있으면 받지 않으므로 docker pull로 받는다.
+		docker pull -q "$(image)" >/dev/null
 		local latest running
 		latest="$(docker image inspect -f '{{.Id}}' "$(image)")"
 		running="$(docker inspect -f '{{.Image}}' "$(docker compose ps -q app)" 2>/dev/null || true)"
@@ -58,7 +59,7 @@ main() {
 		docker compose build app
 	elif [ "$auto" = 0 ]; then
 		echo "==> 이미지 받기 ($(image))"
-		docker compose pull -q app
+		docker pull -q "$(image)" >/dev/null
 	fi
 
 	# compose는 이미지가 바뀌어도 실행 중인 app 컨테이너를 바꾸지 않을 때가 있어(v5.7.1에서 확인),
