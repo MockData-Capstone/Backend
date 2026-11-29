@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# 프론트(Frontend 저장소 develop)를 빌드해 caddy가 서비스하는 ~/frontend/current로 바꿔 끼운다.
-# 사용: bash deploy/deploy-frontend.sh          develop 최신 커밋을 바로 배포
+# 프론트(Frontend 저장소 FRONTEND_BRANCH, 기본 main)를 빌드해 caddy가 서비스하는 ~/frontend/current로 바꿔 끼운다.
+# 사용: bash deploy/deploy-frontend.sh          그 브랜치의 최신 커밋을 바로 배포
 #       bash deploy/deploy-frontend.sh --auto   새 커밋이 있고 GitHub Actions CI가 통과했을 때만 배포
 #                                                (zipfit-frontend-deploy.timer가 2분마다 실행한다)
 # 빌드가 실패하면 current를 바꾸지 않으므로 기존 화면이 그대로 남는다.
@@ -8,10 +8,12 @@ set -euo pipefail
 
 REPO=https://github.com/MockData-Capstone/Frontend.git
 API=https://api.github.com/repos/MockData-Capstone/Frontend
-BRANCH=develop
 SRC="$HOME/Frontend"            # 소스 (git)
 OUT="$HOME/frontend"            # releases/<커밋>, current -> releases/<커밋>
 ENV_FILE="$(cd "$(dirname "$0")" && pwd)/.env"
+# 배포할 브랜치는 deploy/.env의 FRONTEND_BRANCH (없으면 main)
+BRANCH="$(grep -E '^FRONTEND_BRANCH=' "$ENV_FILE" 2>/dev/null | cut -d= -f2- || true)"
+BRANCH="${BRANCH:-main}"
 AUTO=0
 [ "${1:-}" = "--auto" ] && AUTO=1
 

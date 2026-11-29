@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # 서버에서 백엔드를 배포한다. 이미지는 GitHub Actions가 테스트를 통과한 커밋으로 만들어 GHCR에 올린다.
-# 사용: bash deploy/deploy.sh [브랜치]           브랜치(기본 develop) 코드와 그 브랜치의 최신 이미지로 배포
+# 사용: bash deploy/deploy.sh [브랜치]           브랜치(기본 main) 코드와 그 브랜치의 최신 이미지로 배포
 #       bash deploy/deploy.sh [브랜치] --build   이미지를 받지 않고 서버에서 직접 빌드 (GHCR을 쓸 수 없을 때)
 #       bash deploy/deploy.sh --auto             새 이미지가 올라왔을 때만 배포 (zipfit-backend-deploy.timer가 2분마다 실행)
 #
@@ -24,7 +24,7 @@ main() {
 	fi
 	# --auto는 마지막으로 배포한 브랜치를 따라간다.
 	branch="${branch:-$(grep -E '^APP_TAG=' .env | cut -d= -f2- || true)}"
-	branch="${branch:-develop}"
+	branch="${branch:-main}"
 
 	# 타이머와 직접 실행이 겹치지 않게 한 번에 하나만 돈다.
 	exec 9>"$HOME/.zipfit-backend-deploy.lock"
