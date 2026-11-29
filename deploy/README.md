@@ -8,7 +8,7 @@ EC2 한 대에서 Docker로 세 가지를 함께 띄우고, 프론트와 백엔�
 | `caddy` | HTTPS 인증서 자동 발급·갱신. `/api`·`/ws`·`/uploads`는 백엔드로, 나머지는 프론트 빌드(`~/frontend/current`)로 |
 | `coturn` | TURN 서버. 이동통신망처럼 P2P가 막힌 환경에서 WebRTC 영상을 중계한다 |
 
-백엔드와 프론트 모두 `develop`에 CI를 통과한 커밋이 올라오면 서버가 2분 안에 가져가 배포한다 (5번, 6번).
+백엔드와 프론트 모두 **`main`**에 CI를 통과한 커밋이 올라오면 서버가 2분 안에 가져가 배포한다 (5번, 6번). 기능은 `develop`에 모으고, 배포할 때 `develop` → `main` PR을 머지한다 (2026-11-29부터. 그전에는 `develop`을 배포했다).
 
 서버는 **아시아 태평양(서울) ap-northeast-2**에 있다 (2026-11-22 시드니에서 옮김).
 배포용 DB는 같은 서울 리전의 **RDS PostgreSQL**이다 (2026-11-29 Neon 시드니에서 옮김. 시드니까지 왕복 145ms라 채팅 한 건에 1~2초 걸렸다). 팀 개발용 Neon(싱가포르)은 그대로 쓴다.
@@ -130,7 +130,7 @@ nano deploy/.env          # 값 채우기 (저장: Ctrl+O, Enter / 나가기: Ct
 
 ```bash
 cd ~/Backend
-bash deploy/deploy.sh develop          # develop 최신 이미지를 받아 바로 띄운다
+bash deploy/deploy.sh main             # main 최신 이미지를 받아 바로 띄운다
 bash deploy/install-backend-cd.sh      # 2분마다 새 이미지를 확인하는 타이머 설치
 ```
 
@@ -148,13 +148,13 @@ JSON이 나오면 성공이다.
 
 ```bash
 cd ~/Backend
-bash deploy/deploy-frontend.sh        # Frontend develop을 빌드해 바로 올린다 (~/frontend 생성)
+bash deploy/deploy-frontend.sh        # Frontend main을 빌드해 바로 올린다 (~/frontend 생성)
 bash deploy/install-frontend-cd.sh    # 2분마다 자동 배포하는 타이머 설치
 ```
 
 `deploy-frontend.sh`를 docker compose보다 먼저 한 번 돌려야 `~/frontend`가 ubuntu 소유로 만들어진다.
 
-**자동 배포 흐름**: Frontend `develop`에 머지 → GitHub Actions CI(lint·테스트·빌드) → 서버 타이머가 2분마다 새 커밋을 보고 **CI가 통과했을 때만** Node 컨테이너로 빌드해 `~/frontend/releases/<커밋>`에 두고 `current`를 한 번에 바꾼다.
+**자동 배포 흐름**: Frontend `main`에 머지 → GitHub Actions CI(lint·테스트·빌드) → 서버 타이머가 2분마다 새 커밋을 보고 **CI가 통과했을 때만** Node 컨테이너로 빌드해 `~/frontend/releases/<커밋>`에 두고 `current`를 한 번에 바꾼다.
 빌드가 실패하거나 CI가 실패하면 기존 화면이 그대로 남는다. (서버가 가져가는 방식이라 GitHub에 AWS 자격 증명을 둘 필요가 없다.)
 
 ```bash
@@ -169,13 +169,13 @@ sudo systemctl disable --now zipfit-frontend-deploy.timer   # 자동 배포 끄�
 
 ## 백엔드 자동 배포
 
-**흐름**: Backend `develop`에 머지 → GitHub Actions가 테스트(`Build & Test`) → 통과하면 서버용(ARM) 이미지를 만들어 GHCR(`ghcr.io/mockdata-capstone/zipfit-backend:develop`, 커밋 SHA 태그도 함께)에 올림 → 서버 타이머가 2분마다 새 이미지를 보고 받아서 교체.
+**흐름**: Backend `main`에 머지 → GitHub Actions가 테스트(`Build & Test`) → 통과하면 서버용(ARM) 이미지를 만들어 GHCR(`ghcr.io/mockdata-capstone/zipfit-backend:main`, 커밋 SHA 태그도 함께. `develop` 이미지도 만들어 둔다)에 올림 → 서버 타이머가 2분마다 새 이미지를 보고 받아서 교체.
 서버는 빌드하지 않고 이미지를 받기만 해서 부하가 거의 없다. 테스트가 실패하면 이미지가 올라가지 않아 기존 서버가 그대로 돈다.
 교체할 때 15~20초 동안 API가 멈춘다. coturn은 설정이 바뀔 때만, caddy는 `Caddyfile`이 바뀔 때만 다시 띄운다. 업로드한 파일(프로필 이미지)과 HTTPS 인증서는 Docker 볼륨에 있어 남는다.
 
 ```bash
 journalctl -u zipfit-backend-deploy -n 30                 # 자동 배포 기록
-bash deploy/deploy.sh develop                             # 기다리지 않고 지금 배포
+bash deploy/deploy.sh main                                # 기다리지 않고 지금 배포
 sudo systemctl stop zipfit-backend-deploy.timer           # 시연 중 잠깐 끄기 (다시 켜기: start)
 sudo systemctl disable --now zipfit-backend-deploy.timer  # 완전히 끄기
 ```
@@ -185,8 +185,8 @@ sudo systemctl disable --now zipfit-backend-deploy.timer  # 완전히 끄기
   sudo systemctl stop zipfit-backend-deploy.timer
   cd ~/Backend/deploy && APP_TAG=<커밋 SHA 전체> docker compose up -d --force-recreate --no-deps app
   ```
-  고친 커밋이 `develop`에 올라오면 `sudo systemctl start zipfit-backend-deploy.timer`로 다시 켠다.
-- **GHCR을 쓸 수 없을 때**: `bash deploy/deploy.sh develop --build` 로 서버에서 직접 빌드한다 (5~10분, 메모리를 많이 써서 그동안 느려진다).
+  고친 커밋이 `main`에 올라오면 `sudo systemctl start zipfit-backend-deploy.timer`로 다시 켠다.
+- **GHCR을 쓸 수 없을 때**: `bash deploy/deploy.sh main --build` 로 서버에서 직접 빌드한다 (5~10분, 메모리를 많이 써서 그동안 느려진다).
 - **이미지 공개 설정 (처음 한 번)**: 서버가 로그인 없이 받도록 GitHub Organization → Packages → `zipfit-backend` → Package settings → Change visibility → **Public**.
 
 ## 자주 쓰는 명령
