@@ -8,22 +8,58 @@ EC2 한 대에서 Docker로 세 가지를 함께 띄우고, 프론트와 백엔�
 | `caddy` | HTTPS 인증서 자동 발급·갱신. `/api`·`/ws`·`/uploads`는 백엔드로, 나머지는 프론트 빌드(`~/frontend/current`)로 |
 | `coturn` | TURN 서버. 이동통신망처럼 P2P가 막힌 환경에서 WebRTC 영상을 중계한다 |
 
-백엔드와 프론트 모두 `develop`에 CI를 통과한 커밋이 올라오면 서버가 2분 안에 가져가 배포한다 (5번, 6번).
+백엔드와 프론트 모두 **`main`**에 CI를 통과한 커밋이 올라오면 서버가 2분 안에 가져가 배포한다 (5번, 6번). 기능은 `develop`에 모으고, 배포할 때 `develop` → `main` PR을 머지한다 (2026-11-29부터. 그전에는 `develop`을 배포했다).
 
 서버는 **아시아 태평양(서울) ap-northeast-2**에 있다 (2026-11-22 시드니에서 옮김).
-배포용 DB는 아직 Neon **시드니**(`zipfit-prod`)를 쓴다. Neon에는 서울 리전이 없어 쿼리마다 약 140ms가 더 걸리므로, 나중에 서울 RDS로 옮길 계획이다. 팀 개발용 Neon(싱가포르)은 그대로 쓴다.
+배포용 DB는 같은 서울 리전의 **RDS PostgreSQL**이다 (2026-11-29 Neon 시드니에서 옮김. 시드니까지 왕복 145ms라 채팅 한 건에 1~2초 걸렸다). 팀 개발용 Neon(싱가포르)은 그대로 쓴다.
 
 ---
 
-## 0. 배포용 DB 만들기 (Neon)
+## 0. 배포용 DB (RDS, 만들어 둠, 2026-11-29)
 
-1. Neon 콘솔 → **New Project** → Region: **AWS Asia Pacific 2 (Sydney)** → 이름 예: `zipfit-prod`
-2. 만들어진 프로젝트의 **Connect**에서 연결 문자열 `postgresql://<user>:<password>@<host>/<db>?sslmode=require...` 를 확인한다.
-3. 아래 4단계에서 `deploy/.env`에 이렇게 옮긴다 (풀러 주소 `-pooler`가 붙은 host를 쓴다).
-   - `DB_URL=jdbc:postgresql://<host>/<db>?sslmode=require&channelBinding=require`
-   - `DB_USERNAME=<user>`, `DB_PASSWORD=<password>`
+| 리소스 | 값 |
+|---|---|
+| 인스턴스 | `zipfit-db`, PostgreSQL 18.7, db.t4g.micro, 단일 AZ (ap-northeast-2b, EC2와 같은 영역이라 전송 요금 없음) |
+| 저장공간 | gp3 20GB 암호화 |
+| 접근 | 공개 주소 없음. 보안 그룹 `zipfit-rds-sg`가 5432를 `zipfit-backend-sg`(EC2)에서만 받는다 |
+| 계정 | 앱은 `zipfit`(DB `zipfit` 소유자). 관리자 `zipfit_admin`의 접속 정보는 서버의 `~/.zipfit-rds-admin`(권한 600)에만 있다 |
+| 백업 | 자동 백업 1일 보관 (무료 플랜 최대값), 삭제 보호 켬 |
 
-테이블은 서버가 처음 뜰 때 만들어진다.
+`deploy/.env`:
+- `DB_URL=jdbc:postgresql://zipfit-db.cbwu6m8euhkz.ap-northeast-2.rds.amazonaws.com:5432/zipfit?sslmode=require`
+- `DB_USERNAME=zipfit`, `DB_PASSWORD=<서버 .env에만 있음>`
+
+테이블은 백엔드가 뜰 때 만든다 (`ddl-auto=update`).
+
+**DB에 직접 접속 (서버에서)**: 서버에 psql을 설치하지 않고 컨테이너로 쓴다.
+```bash
+source <(sed 's/^/export RDS_/' ~/.zipfit-rds-admin)
+docker run --rm -it -e PGPASSWORD="$RDS_password" postgres:18 psql "host=$RDS_host dbname=zipfit user=$RDS_user sslmode=require"
+```
+
+**매일 덤프 (서버)**: 무료 플랜은 RDS 자동 백업이 1일뿐이라, 서버가 매일 새벽 3시(한국 시간)에 `pg_dump`를 떠서 `~/backups/zipfit-<날짜-시각 UTC>.sql.gz`로 최근 7개를 남긴다.
+```bash
+bash deploy/install-db-backup.sh        # 처음 한 번: 타이머 설치
+bash deploy/backup-db.sh                # 지금 바로 한 번 덤프
+journalctl -u zipfit-db-backup -n 20    # 기록
+```
+덤프는 서버 디스크에 있으므로 EC2를 지우면 같이 사라진다. RDS 자동 백업·스냅샷과 함께 쓰는 보조 수단이다.
+
+**덤프에서 되살리기**: 백엔드를 멈추고, 관리자 계정으로 DB를 비운 뒤 `zipfit` 계정으로 넣는다.
+```bash
+cd ~/Backend/deploy && sudo systemctl stop zipfit-backend-deploy.timer && docker compose stop app
+source <(sed 's/^/export RDS_/' ~/.zipfit-rds-admin)
+docker run --rm -i -e PGPASSWORD="$RDS_password" postgres:18 psql "host=$RDS_host dbname=zipfit user=$RDS_user sslmode=require"   -c 'DROP SCHEMA public CASCADE; CREATE SCHEMA public AUTHORIZATION zipfit;'
+zcat ~/backups/<파일>.sql.gz | docker run --rm -i -e PGPASSWORD="$(grep '^DB_PASSWORD=' .env | cut -d= -f2-)" postgres:18   psql -q -v ON_ERROR_STOP=1 "host=$RDS_host dbname=zipfit user=zipfit sslmode=require"
+docker compose up -d app && sudo systemctl start zipfit-backend-deploy.timer
+```
+
+**시연 전처럼 중요한 시점**: 수동 스냅샷을 만든다 (지울 때까지 남는다).
+```bash
+aws rds create-db-snapshot --db-instance-identifier zipfit-db --db-snapshot-identifier zipfit-db-$(date +%Y%m%d) --region ap-northeast-2 --profile zipfit
+```
+
+**Neon에서 옮길 때 한 일 (참고)**: 자동 배포와 백엔드를 멈추고, `postgres:18` 컨테이너로 `pg_dump --no-owner --no-acl`을 떠서 `zipfit` 계정으로 넣은 뒤, 테이블별 행 수가 같은지 확인하고 `.env`를 바꿨다. 점검 시간은 37초였다. 옮기기 전 `.env`는 서버의 `~/.zipfit-env-before-rds`에 있고, Neon 시드니 프로젝트(`MockData-Prod`)는 되돌릴 때를 위해 당분간 남겨 둔다.
 
 ## 1. EC2 (만들어 둠, 2026-11-22, 서울)
 
@@ -94,7 +130,7 @@ nano deploy/.env          # 값 채우기 (저장: Ctrl+O, Enter / 나가기: Ct
 
 ```bash
 cd ~/Backend
-bash deploy/deploy.sh develop          # develop 최신 이미지를 받아 바로 띄운다
+bash deploy/deploy.sh main             # main 최신 이미지를 받아 바로 띄운다
 bash deploy/install-backend-cd.sh      # 2분마다 새 이미지를 확인하는 타이머 설치
 ```
 
@@ -112,13 +148,13 @@ JSON이 나오면 성공이다.
 
 ```bash
 cd ~/Backend
-bash deploy/deploy-frontend.sh        # Frontend develop을 빌드해 바로 올린다 (~/frontend 생성)
+bash deploy/deploy-frontend.sh        # Frontend main을 빌드해 바로 올린다 (~/frontend 생성)
 bash deploy/install-frontend-cd.sh    # 2분마다 자동 배포하는 타이머 설치
 ```
 
 `deploy-frontend.sh`를 docker compose보다 먼저 한 번 돌려야 `~/frontend`가 ubuntu 소유로 만들어진다.
 
-**자동 배포 흐름**: Frontend `develop`에 머지 → GitHub Actions CI(lint·테스트·빌드) → 서버 타이머가 2분마다 새 커밋을 보고 **CI가 통과했을 때만** Node 컨테이너로 빌드해 `~/frontend/releases/<커밋>`에 두고 `current`를 한 번에 바꾼다.
+**자동 배포 흐름**: Frontend `main`에 머지 → GitHub Actions CI(lint·테스트·빌드) → 서버 타이머가 2분마다 새 커밋을 보고 **CI가 통과했을 때만** Node 컨테이너로 빌드해 `~/frontend/releases/<커밋>`에 두고 `current`를 한 번에 바꾼다.
 빌드가 실패하거나 CI가 실패하면 기존 화면이 그대로 남는다. (서버가 가져가는 방식이라 GitHub에 AWS 자격 증명을 둘 필요가 없다.)
 
 ```bash
@@ -133,13 +169,13 @@ sudo systemctl disable --now zipfit-frontend-deploy.timer   # 자동 배포 끄�
 
 ## 백엔드 자동 배포
 
-**흐름**: Backend `develop`에 머지 → GitHub Actions가 테스트(`Build & Test`) → 통과하면 서버용(ARM) 이미지를 만들어 GHCR(`ghcr.io/mockdata-capstone/zipfit-backend:develop`, 커밋 SHA 태그도 함께)에 올림 → 서버 타이머가 2분마다 새 이미지를 보고 받아서 교체.
+**흐름**: Backend `main`에 머지 → GitHub Actions가 테스트(`Build & Test`) → 통과하면 서버용(ARM) 이미지를 만들어 GHCR(`ghcr.io/mockdata-capstone/zipfit-backend:main`, 커밋 SHA 태그도 함께. `develop` 이미지도 만들어 둔다)에 올림 → 서버 타이머가 2분마다 새 이미지를 보고 받아서 교체.
 서버는 빌드하지 않고 이미지를 받기만 해서 부하가 거의 없다. 테스트가 실패하면 이미지가 올라가지 않아 기존 서버가 그대로 돈다.
 교체할 때 15~20초 동안 API가 멈춘다. coturn은 설정이 바뀔 때만, caddy는 `Caddyfile`이 바뀔 때만 다시 띄운다. 업로드한 파일(프로필 이미지)과 HTTPS 인증서는 Docker 볼륨에 있어 남는다.
 
 ```bash
 journalctl -u zipfit-backend-deploy -n 30                 # 자동 배포 기록
-bash deploy/deploy.sh develop                             # 기다리지 않고 지금 배포
+bash deploy/deploy.sh main                                # 기다리지 않고 지금 배포
 sudo systemctl stop zipfit-backend-deploy.timer           # 시연 중 잠깐 끄기 (다시 켜기: start)
 sudo systemctl disable --now zipfit-backend-deploy.timer  # 완전히 끄기
 ```
@@ -149,8 +185,8 @@ sudo systemctl disable --now zipfit-backend-deploy.timer  # 완전히 끄기
   sudo systemctl stop zipfit-backend-deploy.timer
   cd ~/Backend/deploy && APP_TAG=<커밋 SHA 전체> docker compose up -d --force-recreate --no-deps app
   ```
-  고친 커밋이 `develop`에 올라오면 `sudo systemctl start zipfit-backend-deploy.timer`로 다시 켠다.
-- **GHCR을 쓸 수 없을 때**: `bash deploy/deploy.sh develop --build` 로 서버에서 직접 빌드한다 (5~10분, 메모리를 많이 써서 그동안 느려진다).
+  고친 커밋이 `main`에 올라오면 `sudo systemctl start zipfit-backend-deploy.timer`로 다시 켠다.
+- **GHCR을 쓸 수 없을 때**: `bash deploy/deploy.sh main --build` 로 서버에서 직접 빌드한다 (5~10분, 메모리를 많이 써서 그동안 느려진다).
 - **이미지 공개 설정 (처음 한 번)**: 서버가 로그인 없이 받도록 GitHub Organization → Packages → `zipfit-backend` → Package settings → Change visibility → **Public**.
 
 ## 자주 쓰는 명령
