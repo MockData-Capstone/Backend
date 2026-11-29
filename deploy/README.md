@@ -37,7 +37,24 @@ source <(sed 's/^/export RDS_/' ~/.zipfit-rds-admin)
 docker run --rm -it -e PGPASSWORD="$RDS_password" postgres:18 psql "host=$RDS_host dbname=zipfit user=$RDS_user sslmode=require"
 ```
 
-**백업을 더 남기고 싶을 때**: 자동 백업이 1일뿐이라, 시연 전처럼 중요한 시점에는 수동 스냅샷을 만든다 (수동 스냅샷은 지울 때까지 남는다).
+**매일 덤프 (서버)**: 무료 플랜은 RDS 자동 백업이 1일뿐이라, 서버가 매일 새벽 3시(한국 시간)에 `pg_dump`를 떠서 `~/backups/zipfit-<날짜-시각 UTC>.sql.gz`로 최근 7개를 남긴다.
+```bash
+bash deploy/install-db-backup.sh        # 처음 한 번: 타이머 설치
+bash deploy/backup-db.sh                # 지금 바로 한 번 덤프
+journalctl -u zipfit-db-backup -n 20    # 기록
+```
+덤프는 서버 디스크에 있으므로 EC2를 지우면 같이 사라진다. RDS 자동 백업·스냅샷과 함께 쓰는 보조 수단이다.
+
+**덤프에서 되살리기**: 백엔드를 멈추고, 관리자 계정으로 DB를 비운 뒤 `zipfit` 계정으로 넣는다.
+```bash
+cd ~/Backend/deploy && sudo systemctl stop zipfit-backend-deploy.timer && docker compose stop app
+source <(sed 's/^/export RDS_/' ~/.zipfit-rds-admin)
+docker run --rm -i -e PGPASSWORD="$RDS_password" postgres:18 psql "host=$RDS_host dbname=zipfit user=$RDS_user sslmode=require"   -c 'DROP SCHEMA public CASCADE; CREATE SCHEMA public AUTHORIZATION zipfit;'
+zcat ~/backups/<파일>.sql.gz | docker run --rm -i -e PGPASSWORD="$(grep '^DB_PASSWORD=' .env | cut -d= -f2-)" postgres:18   psql -q -v ON_ERROR_STOP=1 "host=$RDS_host dbname=zipfit user=zipfit sslmode=require"
+docker compose up -d app && sudo systemctl start zipfit-backend-deploy.timer
+```
+
+**시연 전처럼 중요한 시점**: 수동 스냅샷을 만든다 (지울 때까지 남는다).
 ```bash
 aws rds create-db-snapshot --db-instance-identifier zipfit-db --db-snapshot-identifier zipfit-db-$(date +%Y%m%d) --region ap-northeast-2 --profile zipfit
 ```
