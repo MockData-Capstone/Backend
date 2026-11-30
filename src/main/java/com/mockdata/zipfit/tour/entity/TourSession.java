@@ -22,7 +22,8 @@ import lombok.NoArgsConstructor;
 import org.hibernate.annotations.CreationTimestamp;
 
 /**
- * 실시간 투어 세션 (TOUR-01). 시작·종료 시각만 남기고 영상은 저장하지 않는다 (NFR-008).
+ * 실시간 투어 세션 (TOUR-01). 시작·종료 시각만 남긴다. 영상은 참여자 모두가 동의해 녹화한 경우에만
+ * {@link TourRecording}으로 따로 저장한다 (NFR-008, TOUR-07).
  * 회원이 탈퇴해도 이력이 남도록 방문자는 ID와 닉네임으로 기록한다.
  */
 @Entity
