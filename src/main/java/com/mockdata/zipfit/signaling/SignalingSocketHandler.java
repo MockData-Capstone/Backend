@@ -26,6 +26,7 @@ import tools.jackson.databind.node.ObjectNode;
 /**
  * 시그널링 소켓 /ws/signaling?tourId={id}&token={accessToken} (SIG-01~05).
  * WebRTC 연결 정보(SDP·ICE)를 지정한 상대에게만 중계하고 저장하지 않는다. 영상은 이 경로로 지나가지 않는다 (NFR-008).
+ * 녹화(TOUR-07)도 이 경로가 아니라 방문자 기기가 녹화 API로 조각을 올린다.
  */
 @Slf4j
 @Component

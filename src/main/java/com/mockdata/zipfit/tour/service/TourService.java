@@ -36,6 +36,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 /**
  * TOUR-01~06 실시간 투어 세션. 영상은 서버를 거치지 않고 참여자끼리 P2P(필요하면 TURN)로 주고받는다 (NFR-008).
+ * 녹화(TOUR-07)는 {@link RecordingService}가 맡는다. 녹화 중인 투어에는 동의해야 들어온다.
  * 상태를 바꾸는 요청은 세션 행을 잠가 인원과 상태가 어긋나지 않게 한다.
  */
 @Service
@@ -49,6 +50,7 @@ public class TourService {
 	private final MiniGameService gameService;
 	private final WorkspaceAccess workspaceAccess;
 	private final IceServerIssuer iceServerIssuer;
+	private final RecordingService recordingService;
 	private final ApplicationEventPublisher eventPublisher;
 	private final int maxParticipants;
 	private final Duration visitorRejoinTimeout;
@@ -59,6 +61,7 @@ public class TourService {
 		MiniGameService gameService,
 		WorkspaceAccess workspaceAccess,
 		IceServerIssuer iceServerIssuer,
+		RecordingService recordingService,
 		ApplicationEventPublisher eventPublisher,
 		@Value("${tour.max-participants:6}") int maxParticipants,
 		@Value("${tour.visitor-rejoin-timeout:3m}") Duration visitorRejoinTimeout
@@ -68,6 +71,7 @@ public class TourService {
 		this.gameService = gameService;
 		this.workspaceAccess = workspaceAccess;
 		this.iceServerIssuer = iceServerIssuer;
+		this.recordingService = recordingService;
 		this.eventPublisher = eventPublisher;
 		this.maxParticipants = maxParticipants;
 		this.visitorRejoinTimeout = visitorRejoinTimeout;
@@ -103,15 +107,20 @@ public class TourService {
 		return joinResponse(response, userId);
 	}
 
-	/** TOUR-02 진행 중인 투어에 시청자로 참여한다. 방문자 포함 최대 인원을 넘으면 막는다 (NFR-002). */
+	/**
+	 * TOUR-02 진행 중인 투어에 시청자로 참여한다. 방문자 포함 최대 인원을 넘으면 막는다 (NFR-002).
+	 * 녹화 중이면 녹화에 동의해야 들어온다 (TOUR-07).
+	 */
 	@Transactional
-	public TourJoinResponse join(Long tourId, Long userId) {
+	public TourJoinResponse join(Long tourId, Long userId, boolean recordingConsent) {
 		TourSession tour = lockInProgress(tourId, userId);
 		if (tour.isVisitor(userId)) {
 			return rejoinVisitor(tour, userId);
 		}
 		Optional<TourParticipant> existing = participantRepository.findByTourIdAndUserId(tourId, userId);
 		if (existing.map(TourParticipant::isActive).orElse(false)) {
+			// 새로고침 등으로 다시 부른 경우. 녹화 중이면 동의했는지 다시 확인한다.
+			recordingService.requireJoinConsent(tourId, userId, existing.get().getNickname(), recordingConsent);
 			return joinResponse(toResponse(tour), userId);
 		}
 		if (participantRepository.countByTourIdAndLeftAtIsNull(tourId) >= maxParticipants) {
@@ -119,10 +128,13 @@ public class TourService {
 		}
 		Instant now = Instant.now();
 		if (existing.isPresent()) {
+			recordingService.requireJoinConsent(tourId, userId, existing.get().getNickname(), recordingConsent);
 			existing.get().rejoin(now);
 		} else {
 			WorkspaceMember member = workspaceAccess.requireMember(tour.getWorkspace().getId(), userId);
-			participantRepository.save(new TourParticipant(tour, userId, member.getUser().getNickname(), TourRole.VIEWER, now));
+			String nickname = member.getUser().getNickname();
+			recordingService.requireJoinConsent(tourId, userId, nickname, recordingConsent);
+			participantRepository.save(new TourParticipant(tour, userId, nickname, TourRole.VIEWER, now));
 		}
 		participantRepository.flush();
 		return joinResponse(toResponse(tour), userId);
@@ -215,6 +227,9 @@ public class TourService {
 		tourRepository.findForUpdate(tourId).filter(TourSession::isInProgress).ifPresent(tour ->
 			participantRepository.findByTourIdAndUserId(tourId, userId).filter(TourParticipant::isActive).ifPresent(p -> {
 				p.changeState(state);
+				if (state == ConnectionState.DISCONNECTED) {
+					recordingService.recheckPending(tourId);
+				}
 				if (tour.isVisitor(userId)) {
 					if (state == ConnectionState.DISCONNECTED) {
 						tour.visitorDisconnected(Instant.now());
@@ -278,6 +293,7 @@ public class TourService {
 	}
 
 	private TourJoinResponse rejoinVisitor(TourSession tour, Long userId) {
+		recordingService.finishOnVisitorRejoin(tour.getId());
 		participantRepository.findByTourIdAndUserId(tour.getId(), userId).ifPresent(p -> p.rejoin(Instant.now()));
 		tour.visitorReturned();
 		participantRepository.flush();
@@ -330,7 +346,8 @@ public class TourService {
 			maxParticipants,
 			tour.getStartedAt(),
 			tour.getEndedAt(),
-			tour.getEndReason()
+			tour.getEndReason(),
+			recordingService.findActive(tour.getId()).orElse(null)
 		);
 	}
 
