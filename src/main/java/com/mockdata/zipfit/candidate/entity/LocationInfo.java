@@ -60,6 +60,9 @@ public class LocationInfo {
 	@Column(length = 10)
 	private Confidence vehicleConfidence;
 
+	/** LOC-02 골목 진입 폭(m). 건물 외곽선으로 계산했을 때만 있다 */
+	private Double vehicleWidthMeters;
+
 	/** LOC-04 일조 (동지 기준 추정) */
 	@Enumerated(EnumType.STRING)
 	@Column(length = 15)
@@ -123,6 +126,7 @@ public class LocationInfo {
 			info.vehicleReason = truncate(vehicle.reason(), 300);
 			info.vehicleSource = truncate(vehicle.source(), 100);
 			info.vehicleConfidence = vehicle.confidence();
+			info.vehicleWidthMeters = vehicle.widthMeters();
 		}
 		return info;
 	}

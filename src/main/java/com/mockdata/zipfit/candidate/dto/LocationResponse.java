@@ -28,7 +28,7 @@ public record LocationResponse(Slope slope, Vehicle vehicleAccess, Sunlight sunl
 		);
 		Vehicle vehicle = info.getVehicleAccess() == null ? null : new Vehicle(
 			info.getVehicleAccess(), info.getVehicleReason(), info.getVehicleSource(),
-			info.getVehicleConfidence() != Confidence.HIGH
+			info.getVehicleConfidence() != Confidence.HIGH, info.getVehicleWidthMeters()
 		);
 		Sunlight sunlight = info.getSunlightGrade() == null ? null : Sunlight.of(
 			info.getSunlightGrade(), info.getSunlightTotalMinutes(), info.getSunlightContinuousMinutes());
@@ -48,7 +48,8 @@ public record LocationResponse(Slope slope, Vehicle vehicleAccess, Sunlight sunl
 	) {
 	}
 
-	public record Vehicle(VehicleAccess access, String reason, String source, boolean estimated) {
+	/** @param widthMeters 골목 진입 폭(m). 건물 외곽선으로 계산했을 때만 있고, 없으면 null */
+	public record Vehicle(VehicleAccess access, String reason, String source, boolean estimated, Double widthMeters) {
 	}
 
 	/**

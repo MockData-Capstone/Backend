@@ -30,7 +30,7 @@ class ConditionSuggestionIntegrationTest extends ScenarioTestSupport {
 	void steepButDrivable() {
 		doReturn(new SlopeResponse(7.0, 10.5, SlopeGrade.STEEP, "성수역", "수치지형도", Confidence.LOW))
 			.when(aiClient).estimateSlope(any());
-		doReturn(new VehicleAccessResponse(VehicleAccess.POSSIBLE, "도로 폭 6m", "도로명주소", Confidence.HIGH))
+		doReturn(new VehicleAccessResponse(VehicleAccess.POSSIBLE, "도로 폭 6m", "도로명주소", Confidence.HIGH, null))
 			.when(aiClient).estimateVehicleAccess(any());
 	}
 

@@ -86,7 +86,7 @@ public class FakeAiClient implements AiClient {
 			case IMPOSSIBLE -> "계단이 있어 차량이 들어갈 수 없습니다. (임시값)";
 			case UNKNOWN -> "판단할 자료가 없습니다.";
 		};
-		return new VehicleAccessResponse(access, reason, SOURCE, Confidence.LOW);
+		return new VehicleAccessResponse(access, reason, SOURCE, Confidence.LOW, null);
 	}
 
 	private static ExtractedConditions extract(String conversation) {
