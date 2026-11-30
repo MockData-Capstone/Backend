@@ -1,6 +1,7 @@
 # AWS EC2 배포
 
-EC2 한 대에서 Docker로 세 가지를 함께 띄우고, 프론트와 백엔드를 **같은 주소** `https://zipfit.duckdns.org` 로 서비스한다.
+EC2 한 대에서 Docker로 세 가지를 함께 띄우고, 프론트와 백엔드를 **같은 주소** `https://zipfitland.com` 로 서비스한다.
+`www.zipfitland.com`과 예전 주소 `zipfit.duckdns.org`로 들어오면 `zipfitland.com`으로 넘긴다 (2번).
 
 | 컨테이너 | 역할 |
 |---|---|
@@ -74,13 +75,20 @@ aws rds create-db-snapshot --db-instance-identifier zipfit-db --db-snapshot-iden
 첫 부팅 때 Docker 설치, 스왑 2GB, 저장소(`~/Backend`) 받기가 자동으로 끝났다 (`deploy/setup.sh`와 같은 일).
 서버를 새로 만들 때만 `deploy/setup.sh`를 직접 실행한다.
 
-## 2. 도메인 연결 (DuckDNS, 무료)
+## 2. 도메인 연결
 
-HTTPS 인증서를 받으려면 도메인이 필요하다.
+HTTPS 인증서는 Caddy가 주소마다 Let's Encrypt에서 자동으로 받는다. 받으려면 **그 주소의 DNS A 레코드가 서버 IP를 가리켜야 한다.**
 
-1. https://www.duckdns.org 에 GitHub 계정으로 로그인
-2. sub domain에 이름(예: `zipfit`)을 넣고 **add domain** → `zipfit.duckdns.org`
-3. 그 줄의 **current ip**에 탄력적 IP `3.38.18.55`를 넣고 **update ip**
+| 주소 | DNS | 역할 (`deploy/.env`) |
+|---|---|---|
+| `zipfitland.com` | Spaceship: A `@` → `3.38.18.55` | 기본 주소 `DOMAIN` |
+| `www.zipfitland.com` | Spaceship: A `www` → `3.38.18.55` | `REDIRECT_DOMAINS` → 기본 주소로 넘김 |
+| `zipfit.duckdns.org` | DuckDNS: current ip `3.38.18.55` | `REDIRECT_DOMAINS` → 기본 주소로 넘김 |
+
+- AAAA(IPv6) 레코드나 등록 업체가 기본으로 넣는 주차 페이지 레코드는 지운다. 남아 있으면 인증서 발급이 실패할 수 있다.
+- Cloudflare 같은 프록시는 켜지 않는다 (DNS만). 프록시를 거치면 TURN(3478)이 동작하지 않는다.
+- 도메인을 바꾸면 `deploy/.env`의 `DOMAIN`·`REDIRECT_DOMAINS`를 고치고 `bash deploy/deploy.sh`로 다시 띄운다. 프론트 주소·CORS·카카오 리다이렉트·TURN 주소는 `DOMAIN`을 따라 바뀐다. 카카오 디벨로퍼스에도 새 주소를 등록한다 (6번).
+- 인증서가 안 나오면: `docker compose logs --since 1h caddy | grep -iE 'error|<주소>'`. DNS를 고친 뒤에도 Caddy가 재시도 간격을 늘려 둔 상태면 `docker compose restart caddy`로 바로 다시 시도한다.
 
 ## 3. 서버 접속 (SSH over Session Manager)
 
@@ -137,7 +145,7 @@ bash deploy/install-backend-cd.sh      # 2분마다 새 이미지를 확인하�
 끝나면 확인한다.
 
 ```bash
-curl "https://zipfit.duckdns.org/api/auth/email-availability?email=test@test.com"
+curl "https://zipfitland.com/api/auth/email-availability?email=test@test.com"
 ```
 
 JSON이 나오면 성공이다.
@@ -165,7 +173,7 @@ sudo systemctl disable --now zipfit-frontend-deploy.timer   # 자동 배포 끄�
 
 - 프론트는 `VITE_API_BASE_URL`을 비워 빌드해서 API·WebSocket을 같은 주소로 보낸다. 같은 주소라 iOS Safari에서도 재발급 토큰 쿠키가 막히지 않는다.
 - 카카오 지도 JavaScript 키는 `deploy/.env`의 `VITE_KAKAO_JS_KEY`. 바꾼 뒤 `bash deploy/deploy-frontend.sh`로 다시 빌드한다.
-- **카카오 디벨로퍼스 등록**: 카카오 로그인 Redirect URI `https://zipfit.duckdns.org/oauth/kakao/callback`, 플랫폼 Web 사이트 도메인 `https://zipfit.duckdns.org`.
+- **카카오 디벨로퍼스 등록**: 카카오 로그인 Redirect URI `https://zipfitland.com/oauth/kakao/callback`, 플랫폼 Web 사이트 도메인 `https://zipfitland.com`. (예전 `zipfit.duckdns.org` 등록은 지우지 않아도 된다.)
 
 ## 백엔드 자동 배포
 
