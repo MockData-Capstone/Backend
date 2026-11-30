@@ -11,14 +11,16 @@ import java.util.List;
 public record RecommendationsResponse(AnalysisResponse analysis, List<Item> items) {
 
 	/**
-	 * @param latitude    좌표를 얻지 못했으면 null (지도 핀 없이 목록에만 표시)
-	 * @param candidateId 후보지로 추가했으면 그 후보지 ID, 아니면 null
+	 * @param latitude     좌표를 얻지 못했으면 null (지도 핀 없이 목록에만 표시)
+	 * @param radiusMeters 추천 범위 반경(m). 지도에 원으로 그린다. 없으면 null (핀만 표시)
+	 * @param candidateId  후보지로 추가했으면 그 후보지 ID, 아니면 null
 	 */
 	public record Item(
 		Long recommendationId,
 		String placeName,
 		Double latitude,
 		Double longitude,
+		Integer radiusMeters,
 		String reason,
 		String kakaoPlaceId,
 		boolean addedAsCandidate,
