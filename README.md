@@ -117,7 +117,7 @@ flowchart TD
 | **WebRTC** | 브라우저 내장 WebRTC + STUN(구글 공개) + TURN(coturn, 시간 제한 자격증명) |
 | **외부 연동** | 카카오 로컬 장소 검색(소음 추정), 브이월드 GIS건물통합정보(일조 추정), Gmail SMTP(비밀번호 재설정 메일) |
 | **AI 서버** | 자체 GPU 서버의 AI 서버를 HTTP로 호출 (`AI_BASE_URL`, 아래 "AI 서버 연동"). 비우면 `FakeAiClient` 가짜 응답 |
-| **인프라** | AWS EC2 서울(t4g.small, Docker Compose: 백엔드 + Caddy HTTPS + coturn) + RDS PostgreSQL, 도메인 `zipfit.duckdns.org` |
+| **인프라** | AWS EC2 서울(t4g.small, Docker Compose: 백엔드 + Caddy HTTPS + coturn) + RDS PostgreSQL, 도메인 `zipfitland.com` (`www`·예전 `zipfit.duckdns.org`는 넘김) |
 | **CI/CD** | GitHub Actions(테스트 → ARM 이미지를 GHCR에 푸시) → 서버 타이머가 2분마다 `main` 이미지를 받아 교체 ([`deploy/README.md`](./deploy/README.md)) |
 
 ### 아직 적용하지 않은 것
