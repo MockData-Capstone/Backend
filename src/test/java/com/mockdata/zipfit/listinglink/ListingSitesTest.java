@@ -41,4 +41,13 @@ class ListingSitesTest {
 		assertThat(url).endsWith("&tradeTypes=B1-B2&realEstateTypes=A01-A02-A05-A06-A07-C02-C01-C03"
 			+ "&warrantyPrice=0-200000000");
 	}
+
+	@Test
+	@DisplayName("직방: 후보지 위치로 지도를 열고, 투룸 이상이면 빌라·투룸+ 지도로 간다")
+	void zigbang() {
+		assertThat(sites.zigbang().buildUrl(candidate, condition(null, null, null, 50, null, null, null)))
+			.isEqualTo("https://www.zigbang.com/home/oneroom/map?latitude=35.871400&longitude=128.593300&zoom=4");
+		assertThat(sites.zigbang().buildUrl(candidate, condition(null, null, null, null, RoomType.TWO_ROOM, null, null)))
+			.isEqualTo("https://www.zigbang.com/home/villa/map?latitude=35.871400&longitude=128.593300&zoom=4");
+	}
 }

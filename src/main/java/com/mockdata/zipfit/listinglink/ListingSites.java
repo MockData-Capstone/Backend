@@ -1,5 +1,6 @@
 package com.mockdata.zipfit.listinglink;
 
+import com.mockdata.zipfit.ai.dto.RoomType;
 import com.mockdata.zipfit.candidate.entity.Candidate;
 import com.mockdata.zipfit.condition.entity.HouseCondition;
 import java.math.BigDecimal;
@@ -12,7 +13,7 @@ import org.springframework.context.annotation.Configuration;
 /**
  * 네이버 부동산, 직방 (FR-041).
  * 네이버 부동산 새 지도(fin.land)는 위치·보증금·월세·방 개수·면적을 주소 파라미터로 받는다.
- * 직방은 지도 메인으로 연결한다.
+ * 직방은 위치(latitude·longitude·zoom)와 방 구조(원룸·투룸+ 지도)만 주소로 받는다.
  */
 @Configuration
 public class ListingSites {
@@ -101,12 +102,17 @@ public class ListingSites {
 
 			@Override
 			public Set<ListingCondition> supported() {
-				return Set.of();
+				return Set.of(ListingCondition.LOCATION, ListingCondition.ROOM_TYPE);
 			}
 
 			@Override
 			public String buildUrl(Candidate candidate, HouseCondition condition) {
-				return "https://www.zigbang.com/home/oneroom/map";
+				// 원룸 지도, 투룸 이상은 "빌라, 투룸+" 지도. 가격·면적 필터는 주소로 받지 않는다(사이트에 저장된 값을 쓴다).
+				RoomType roomType = condition.getRoomType();
+				String map = roomType == null || roomType == RoomType.ONE_ROOM ? "oneroom" : "villa";
+				// zoom은 카카오 지도 레벨이라 작을수록 확대된다. 4가 동네 하나 정도
+				return String.format(Locale.ROOT, "https://www.zigbang.com/home/%s/map?latitude=%.6f&longitude=%.6f&zoom=4",
+					map, candidate.getLatitude(), candidate.getLongitude());
 			}
 
 			@Override

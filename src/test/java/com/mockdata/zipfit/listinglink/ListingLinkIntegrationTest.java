@@ -41,6 +41,10 @@ class ListingLinkIntegrationTest extends ScenarioTestSupport {
 			.andExpect(jsonPath("$.links[?(@.site == 'NAVER_LAND')].appliedConditions[*]").value(
 				containsInAnyOrder("LOCATION", "MONTHLY_RENT", "ROOM_TYPE")))
 			.andExpect(jsonPath("$.links[?(@.site == 'NAVER_LAND')].excludedConditions[*]").isEmpty())
+			.andExpect(jsonPath("$.links[?(@.site == 'ZIGBANG')].url").value(
+				contains(startsWith("https://www.zigbang.com/home/villa/map?latitude=37."))))
+			.andExpect(jsonPath("$.links[?(@.site == 'ZIGBANG')].excludedConditions[*]").value(
+				contains("MONTHLY_RENT")))
 			.andExpect(jsonPath("$.links[?(@.site == 'ZIGBANG')].fallback").value(contains(false)));
 
 		mockMvc.perform(bearer(get(path).param("candidateId", "9999"), s.guest())).andExpect(status().isNotFound());
