@@ -115,11 +115,18 @@
 | 실시간 투어 시작 | POST | `/api/workspaces/{workspaceId}/tours` | [TOUR-01] 미니게임으로 선정된 방문자가 투어 세션을 생성하고 시그널링 접속 정보를 받는다. 선정된 방문자가 아니거나 진행 중인 투어가 있으면 시작할 수 없다. 시작 시 멤버에게 알림을 발송한다. |
 | 투어 상태·참여자 조회 | GET | `/api/workspaces/{workspaceId}/tours/current` | [TOUR-03] 진행 여부, 방문자, 참여자 목록과 연결 상태, 현재·최대 인원을 반환한다. 진행 중인 투어가 없으면 '없음' 상태를 반환한다. |
 | 투어 이력 조회 | GET | `/api/workspaces/{workspaceId}/tours` | [TOUR-04 보조] 종료된 투어의 방문자, 시작·종료 시각 목록을 반환한다. |
-| 실시간 투어 참여 | POST | `/api/tours/{tourId}/participants` | [TOUR-02] 진행 중인 투어에 참여자로 등록하고 시그널링 접속 정보를 받는다. 최대 인원을 초과하거나 진행 중이 아닌 투어에는 참여할 수 없다. |
+| 실시간 투어 참여 | POST | `/api/tours/{tourId}/participants?recordingConsent=` | [TOUR-02] 진행 중인 투어에 참여자로 등록하고 시그널링 접속 정보를 받는다. 최대 인원을 초과하거나 진행 중이 아닌 투어에는 참여할 수 없다. 녹화 중이면 `recordingConsent=true`로 녹화에 동의해야 참여할 수 있다(아니면 409 `RECORDING_CONSENT_REQUIRED`, TOUR-07). |
 | 투어 나가기 | DELETE | `/api/tours/{tourId}/participants/me` | [TOUR-04] 본인의 연결만 종료하고 퇴장 시각을 기록한다. 세션은 유지된다. |
 | 투어 종료 | DELETE | `/api/tours/{tourId}` | [TOUR-04] 방문자가 세션을 종료한다. 모든 참여자의 연결이 끊기고 종료 시각이 기록된다. 방문자가 아닌 참여자는 종료할 수 없다. |
 | 방문자 투어 재참여 | POST | `/api/tours/{tourId}/rejoin` | [TOUR-05] 접속이 끊긴 방문자가 진행 중인 세션에 다시 들어온다. 해당 세션의 방문자만 호출할 수 있다. |
 | ICE 서버 정보 조회 | GET | `/api/tours/{tourId}/ice-servers` | [TOUR-02 보조] STUN·TURN 서버 주소와 시간 제한 자격증명을 요청 시 단기 발급한다. |
+| 녹화 요청 | POST | `/api/tours/{tourId}/recordings` | [TOUR-07] 방문자가 녹화 형식(`mimeType`, video/webm 또는 video/mp4)을 보내 녹화를 요청한다. 연결된 참여자 모두에게 동의를 묻고(RECORDING_UPDATED), 모두 동의하면 녹화가 시작된다. 방문자 혼자면 바로 시작한다. 투어당 진행 중인 녹화는 1개다. |
+| 녹화 동의·거절 | POST | `/api/recordings/{recordingId}/consents` | [TOUR-07] 참여자가 `agreed`로 동의·거절한다. 한 명이라도 거절하면 녹화하지 않고, 녹화 중에 거절하면 동의 철회로 보고 녹화를 멈춘다. 동의는 회원·시각·안내 문구 버전과 함께 기록한다. 1분 안에 모두 답하지 않으면 취소된다. |
+| 녹화 멈춤 | POST | `/api/recordings/{recordingId}/stop` | [TOUR-07] 참여자 누구나 녹화를 멈추거나 동의 대기 중인 요청을 취소한다. 투어가 끝나도 녹화가 끝난다. |
+| 녹화 조각 올리기 | PUT | `/api/recordings/{recordingId}/chunks/{seq}` | [TOUR-07] 녹화한 방문자가 MediaRecorder 조각을 `application/octet-stream`으로 0번부터 순서대로 올린다. 이미 받은 순번은 무시하고 건너뛴 순번은 409다. 조각은 10MB, 영상은 500MB까지이며 서버는 AES-256-GCM으로 암호화해 저장한다. 녹화가 끝난 뒤 2분 동안은 마지막 조각을 받는다. |
+| 녹화 목록 조회 | GET | `/api/workspaces/{workspaceId}/recordings` | [TOUR-08] 다시 볼 수 있는 녹화를 최신순으로 반환한다(녹화한 방문자, 시작·종료 시각, 크기, 동의 기록, 자동 삭제 시각). 그룹 멤버만 조회한다. |
+| 녹화 영상 보기 | GET | `/api/recordings/{recordingId}/video` | [TOUR-08] 저장된 조각을 복호화해 이어서 내보낸다. 그룹 멤버만 볼 수 있고 캐시하지 않는다(`Cache-Control: no-store`). |
+| 녹화 삭제 | DELETE | `/api/recordings/{recordingId}` | [TOUR-09] 녹화한 방문자, 그 녹화에 동의한 참여자, 호스트가 영상과 동의 기록을 지운다. 녹화 중에는 지울 수 없다. 끝난 뒤 30일이 지나면 서버가 자동으로 지운다. |
 
 ## signaling
 
@@ -130,6 +137,7 @@
 | 참여자 입·퇴장 통지 | WS | `PEER_JOINED` / `PEER_LEFT` | 참여자가 들어오거나 나가면 방 안에 통지한다. 방문자는 PEER_JOINED를 받아 새 참여자에게만 offer를 생성한다. |
 | 연결 상태 보고 | WS | `CONNECTION_STATE` | 클라이언트가 연결 상태(CONNECTING/CONNECTED/DISCONNECTED)를 보고한다. 서버는 TOUR-03 조회 결과와 '방문자 연결 끊김' 표시에 사용한다. |
 | 미니게임 진행 통지 | WS | `GAME_STARTED` / `ROUND_OPENED` / `ROUND_RESULT` / `GAME_FINISHED` | 게임 시작, 라운드 개시, 라운드 결과와 탈락자, 최종 방문자를 참여 멤버 전원에게 동시에 전달한다. |
+| 녹화 상태 통지 | WS | `RECORDING_UPDATED` | [TOUR-07] 녹화 요청·동의·시작·멈춤·취소 때마다 녹화 상태(동의 기록 포함)를 모든 참여자에게 보낸다. 받은 화면은 동의 팝업과 "녹화 중" 표시를 바꾼다. 영상 자체는 이 경로로 지나가지 않는다. |
 | 투어 종료 통지 | WS | `TOUR_ENDED` | 방문자가 투어를 종료하거나 Workspace가 삭제되면 모든 참여자에게 종료를 알리고 연결을 정리하도록 한다. |
 
 ## notification

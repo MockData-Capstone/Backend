@@ -12,7 +12,7 @@ RUN --mount=type=cache,target=/root/.gradle ./gradlew bootJar --no-daemon
 # 실행
 FROM eclipse-temurin:21-jre
 WORKDIR /app
-RUN useradd --system --uid 1001 zipfit && mkdir -p /app/uploads && chown zipfit /app/uploads
+RUN useradd --system --uid 1001 zipfit && mkdir -p /app/uploads /app/recordings && chown zipfit /app/uploads /app/recordings
 COPY --from=build /src/build/libs/*.jar app.jar
 USER zipfit
 EXPOSE 8080

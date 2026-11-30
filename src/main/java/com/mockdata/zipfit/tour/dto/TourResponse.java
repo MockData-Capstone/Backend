@@ -12,6 +12,7 @@ import java.util.List;
  *
  * @param visitorConnected false면 "방문자 연결 끊김"을 표시한다
  * @param participants     지금 참여 중인 사람 (방문자 포함)
+ * @param recording        동의를 받는 중이거나 녹화 중인 녹화 (없으면 null, TOUR-07)
  */
 public record TourResponse(
 	Long tourId,
@@ -25,7 +26,8 @@ public record TourResponse(
 	int maxParticipants,
 	Instant startedAt,
 	Instant endedAt,
-	EndReason endReason
+	EndReason endReason,
+	RecordingResponse recording
 ) {
 
 	public record Visitor(Long userId, String nickname) {

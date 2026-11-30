@@ -12,6 +12,8 @@ services:
     env_file: .env
     environment:
       STORAGE_LOCAL_DIR: /app/uploads
+      # 투어 녹화(암호화한 조각). /uploads와 달리 공개로 서빙하지 않는다 (TOUR-07).
+      RECORDING_DIR: /app/recordings
       PUBLIC_BASE_URL: https://${DOMAIN}
       # 프론트도 같은 주소에서 서비스한다 (Caddyfile). 로컬 프론트(localhost:5173)에서 이 서버를 불러도 되게 함께 허용한다.
       FRONTEND_URL: https://${DOMAIN}
@@ -24,6 +26,7 @@ services:
       SERVER_FORWARD_HEADERS_STRATEGY: native
     volumes:
       - uploads:/app/uploads
+      - recordings:/app/recordings
     mem_limit: 1g
 
   # HTTPS (Let's Encrypt 인증서 자동 발급·갱신) + 백엔드로 전달. WebSocket도 그대로 넘긴다.
@@ -84,5 +87,6 @@ services:
 
 volumes:
   uploads:
+  recordings:
   caddy_data:
   caddy_config:

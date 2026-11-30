@@ -13,6 +13,7 @@ import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
@@ -42,11 +43,15 @@ public class TourController {
 		return new ListResponse<>(tourService.getHistory(workspaceId, userId));
 	}
 
-	/** TOUR-02 실시간 투어 참여 (이미 참여 중이면 같은 정보를 다시 준다) */
+	/**
+	 * TOUR-02 실시간 투어 참여 (이미 참여 중이면 같은 정보를 다시 준다).
+	 * 녹화 중이면 recordingConsent=true로 동의해야 들어온다(아니면 409 RECORDING_CONSENT_REQUIRED, TOUR-07).
+	 */
 	@PostMapping("/api/tours/{tourId}/participants")
 	@ResponseStatus(HttpStatus.CREATED)
-	public TourJoinResponse join(@CurrentUser Long userId, @PathVariable Long tourId) {
-		return tourService.join(tourId, userId);
+	public TourJoinResponse join(@CurrentUser Long userId, @PathVariable Long tourId,
+		@RequestParam(defaultValue = "false") boolean recordingConsent) {
+		return tourService.join(tourId, userId, recordingConsent);
 	}
 
 	/** TOUR-04 투어 나가기 (시청자) */
