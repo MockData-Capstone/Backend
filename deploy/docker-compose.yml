@@ -36,6 +36,8 @@ services:
       - "443:443/udp"
     environment:
       DOMAIN: ${DOMAIN}
+      # 기본 주소로 넘길 주소들 (Caddyfile). 비우면 www.<DOMAIN>.
+      REDIRECT_DOMAINS: ${REDIRECT_DOMAINS:-www.${DOMAIN}}
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
       # 프론트 빌드 결과 (/home/ubuntu/frontend). deploy-frontend.sh가 releases/<커밋>에 빌드하고 current를 바꾼다.
