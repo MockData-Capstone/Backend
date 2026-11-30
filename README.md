@@ -239,6 +239,7 @@ java -jar build/libs/*.jar
 | `AI_READ_TIMEOUT` | AI 서버 응답 대기 | `30s` (기본값) | ⬜ |
 | `VWORLD_API_KEY` | 브이월드 인증키 (일조 추정용 GIS건물통합정보). 없으면 일조는 "정보 없음" | - | ⬜ (LOC-04) |
 | `VWORLD_DOMAIN` | 그 인증키에 등록한 서비스 URL. 로컬에서도 같은 값을 보낸다 | `zipfit.duckdns.org` | ⬜ (LOC-04) |
+| `DATA_GO_KR_SERVICE_KEY` | 공공데이터포털 인증키. 국토교통부 **연립다세대 전월세 실거래가 자료**(15126473)와 **오피스텔 전월세 실거래가 자료**(15126475)를 활용신청한 키(일반 인증키, Encoding·Decoding 어느 쪽이든 된다). 없으면 실거래가 없이 매물 사이트 링크만 준다 | - | ⬜ (REC-02) |
 | `WEBRTC_STUN_URLS` | STUN 서버 (쉼표 구분) | `stun:stun.l.google.com:19302` (기본값) | ⬜ (TOUR) |
 | `WEBRTC_TURN_URLS` / `WEBRTC_TURN_SECRET` | TURN 서버 주소 / coturn `static-auth-secret`과 같은 값. 비우면 STUN만 준다 | - | ⬜ (TOUR, SIG) |
 | `WEBPUSH_VAPID_PUBLIC_KEY` | 웹 푸시 VAPID 공개키. 비우면 웹 푸시 미사용 | - | ⬜ (NOTI-04, P2) |
@@ -396,6 +397,7 @@ src/main/java/com/mockdata/zipfit/
 | `POST` | `/api/workspaces/{workspaceId}/condition` | 조건 확정 (Workspace당 1건) | COND-01 |
 | `PUT` | `/api/workspaces/{workspaceId}/condition` | 확정 조건 수정 (화면 값 전체, 마지막 수정자 기록) | COND-03 |
 | `GET` | `/api/workspaces/{workspaceId}/listing-links?candidateId=` | 매물 검색 링크 (사이트별 url, 반영·제외한 조건) | LINK-01·02 |
+| `GET` | `/api/workspaces/{workspaceId}/rent-deals?latitude=&longitude=&radiusMeters=500` | 추천 범위(원) 안 최근 6개월 전월세 실거래가(연립다세대·오피스텔, 지번 위치)와 네이버 부동산·직방 링크. 각 거래에 그룹 조건(확정 조건, 없으면 분석 초안) 범위 안인지 `matchesCondition`. 키가 없으면 `available: false`와 링크만 | REC-02, LINK-01 |
 | `POST` | `/api/workspaces/{workspaceId}/minigames` | 미니게임 시작 `{ type: ROULETTE \| ROCK_PAPER_SCISSORS, participantUserIds, visitorRule: WINNER \| LOSER }` | GAME-01 |
 | `GET` | `/api/workspaces/{workspaceId}/minigames/current` | 진행 중인 게임 (없으면 `game: null`) | GAME-05 |
 | `GET` | `/api/workspaces/{workspaceId}/minigames` | 끝나거나 중단된 게임 이력 | GAME-06 |

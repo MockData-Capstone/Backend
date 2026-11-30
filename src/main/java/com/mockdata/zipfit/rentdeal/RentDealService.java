@@ -1,0 +1,215 @@
+package com.mockdata.zipfit.rentdeal;
+
+import com.mockdata.zipfit.condition.service.ConditionService;
+import com.mockdata.zipfit.listinglink.ListingFilter;
+import com.mockdata.zipfit.listinglink.ListingSite;
+import com.mockdata.zipfit.location.GeoDistance;
+import com.mockdata.zipfit.recommendation.service.RecommendationService;
+import com.mockdata.zipfit.rentdeal.AddressLocator.Region;
+import com.mockdata.zipfit.rentdeal.RentDealSource.Record;
+import com.mockdata.zipfit.workspace.service.WorkspaceAccess;
+import java.time.Duration;
+import java.time.YearMonth;
+import java.time.ZoneId;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.atomic.AtomicBoolean;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.stereotype.Service;
+
+/**
+ * 추천 범위(원) 안의 전월세 실거래가를 지도에 찍을 수 있게 모은다.
+ * <ol>
+ *   <li>원 중심과 둘레 8곳의 법정동을 구한다 (원이 동·구 경계를 넘을 수 있다).</li>
+ *   <li>그 시군구들의 최근 몇 달 실거래가를 유형별로 받고, 그 법정동 계약만 남긴다.</li>
+ *   <li>지번 주소를 좌표로 바꿔 원 안에 있는 계약만 돌려준다.</li>
+ * </ol>
+ * 실거래가와 주소 좌표는 메모리에 담아 두고 다시 묻지 않는다 (공공데이터 하루 호출 수가 정해져 있다).
+ */
+@Slf4j
+@Service
+public class RentDealService {
+
+	static final int MIN_RADIUS = 100;
+	static final int MAX_RADIUS = 1500;
+	private static final int MAX_DEALS = 300;
+	private static final ZoneId KST = ZoneId.of("Asia/Seoul");
+
+	private final RentDealSource source;
+	private final AddressLocator locator;
+	private final WorkspaceAccess workspaceAccess;
+	private final ConditionService conditionService;
+	private final RecommendationService recommendationService;
+	private final List<ListingSite> sites;
+	private final int months;
+	private final TtlCache<String, List<Record>> dealCache = new TtlCache<>(Duration.ofHours(12));
+	private final TtlCache<String, Optional<double[]>> pointCache = new TtlCache<>(Duration.ofDays(30));
+	private final TtlCache<String, Optional<Region>> regionCache = new TtlCache<>(Duration.ofDays(30));
+	private final ExecutorService pool = Executors.newFixedThreadPool(6);
+
+	public RentDealService(
+		RentDealSource source,
+		AddressLocator locator,
+		WorkspaceAccess workspaceAccess,
+		ConditionService conditionService,
+		RecommendationService recommendationService,
+		List<ListingSite> sites,
+		@Value("${rentdeal.months:6}") int months
+	) {
+		this.source = source;
+		this.locator = locator;
+		this.workspaceAccess = workspaceAccess;
+		this.conditionService = conditionService;
+		this.recommendationService = recommendationService;
+		this.sites = sites;
+		this.months = months;
+	}
+
+	@jakarta.annotation.PreDestroy
+	void close() {
+		pool.shutdownNow();
+	}
+
+	public RentDealsResponse find(Long workspaceId, Long userId, double latitude, double longitude, int radiusMeters) {
+		workspaceAccess.requireMember(workspaceId, userId);
+		int radius = Math.clamp(radiusMeters, MIN_RADIUS, MAX_RADIUS);
+		ListingFilter filter = currentFilter(workspaceId);
+		YearMonth to = YearMonth.now(KST);
+		YearMonth from = to.minusMonths(months - 1L);
+		List<RentDealsResponse.Link> areaLinks = links(latitude, longitude, filter);
+		if (!source.available() || !locator.available()) {
+			return new RentDealsResponse(false, false, from.toString(), to.toString(), areaLinks, List.of());
+		}
+
+		AtomicBoolean partial = new AtomicBoolean(false);
+		Set<Region> regions = regionsAround(latitude, longitude, radius, partial);
+		List<Located> located = new ArrayList<>();
+		Map<String, Future<Optional<double[]>>> points = new LinkedHashMap<>();
+		for (Region region : regions) {
+			for (Record r : records(region.lawdCode(), from, to, partial)) {
+				if (r.jibun() == null || !region.dong().equals(r.dong())) {
+					continue;
+				}
+				String address = region.sigungu() + " " + r.dong() + " " + r.jibun();
+				points.computeIfAbsent(address, a -> pool.submit(() -> locate(a, partial)));
+				located.add(new Located(r, address));
+			}
+		}
+
+		List<RentDealsResponse.Deal> deals = new ArrayList<>();
+		for (Located l : located) {
+			Optional<double[]> point = get(points.get(l.address()), partial);
+			if (point.isEmpty()) {
+				continue;
+			}
+			double lat = point.get()[0];
+			double lon = point.get()[1];
+			if (GeoDistance.meters(latitude, longitude, lat, lon) > radius) {
+				continue;
+			}
+			Record r = l.record();
+			deals.add(new RentDealsResponse.Deal(r.type().label(), r.name(), r.dong() + " " + r.jibun(), r.deposit(),
+				r.monthlyRent(), r.area(), r.floor(), r.buildYear(), r.contractDate(), lat, lon,
+				filter.matches(r.deposit(), r.monthlyRent(), r.area()), links(lat, lon, filter)));
+		}
+		deals.sort(Comparator.comparing(RentDealsResponse.Deal::contractDate).reversed());
+		return new RentDealsResponse(true, partial.get(), from.toString(), to.toString(), areaLinks,
+			deals.size() > MAX_DEALS ? List.copyOf(deals.subList(0, MAX_DEALS)) : deals);
+	}
+
+	private record Located(Record record, String address) {
+	}
+
+	/** 확정 조건이 있으면 그것, 없으면 최근 분석 초안 */
+	private ListingFilter currentFilter(Long workspaceId) {
+		return conditionService.find(workspaceId).map(ListingFilter::of)
+			.or(() -> recommendationService.getLatestConditions(workspaceId).map(ListingFilter::of))
+			.orElse(ListingFilter.NONE);
+	}
+
+	private List<RentDealsResponse.Link> links(double latitude, double longitude, ListingFilter filter) {
+		List<RentDealsResponse.Link> links = new ArrayList<>();
+		for (ListingSite site : sites) {
+			String url;
+			try {
+				url = site.buildUrl(latitude, longitude, filter);
+			} catch (RuntimeException e) {
+				url = site.fallbackUrl();
+			}
+			links.add(new RentDealsResponse.Link(site.code(), site.displayName(), url));
+		}
+		return links;
+	}
+
+	/** 원 중심과 둘레 8곳(45° 간격)의 법정동 */
+	private Set<Region> regionsAround(double latitude, double longitude, int radius, AtomicBoolean partial) {
+		Set<Region> regions = new LinkedHashSet<>();
+		double dLat = radius / 111_320.0;
+		double dLon = radius / (111_320.0 * Math.cos(Math.toRadians(latitude)));
+		List<double[]> samples = new ArrayList<>(List.of(new double[] {latitude, longitude}));
+		for (int i = 0; i < 8; i++) {
+			double a = Math.toRadians(i * 45);
+			samples.add(new double[] {latitude + dLat * Math.sin(a), longitude + dLon * Math.cos(a)});
+		}
+		for (double[] p : samples) {
+			String key = "%.4f,%.4f".formatted(p[0], p[1]);
+			try {
+				regionCache.get(key, () -> locator.regionAt(p[0], p[1])).ifPresent(regions::add);
+			} catch (RentDealException e) {
+				log.warn("법정동 조회 실패: {}", key, e);
+				partial.set(true);
+			}
+		}
+		return regions;
+	}
+
+	private List<Record> records(String lawdCode, YearMonth from, YearMonth to, AtomicBoolean partial) {
+		List<Record> all = new ArrayList<>();
+		for (YearMonth m = from; !m.isAfter(to); m = m.plusMonths(1)) {
+			for (HousingType type : HousingType.values()) {
+				YearMonth month = m;
+				String key = type + ":" + lawdCode + ":" + month;
+				try {
+					all.addAll(dealCache.get(key, () -> source.fetch(type, lawdCode, month)));
+				} catch (RentDealException e) {
+					log.warn("실거래가 조회 실패: {}", key, e);
+					partial.set(true);
+				}
+			}
+		}
+		return all;
+	}
+
+	private Optional<double[]> locate(String address, AtomicBoolean partial) {
+		try {
+			return pointCache.get(address, () -> locator.locate(address));
+		} catch (RentDealException e) {
+			log.warn("주소 좌표 변환 실패: {}", address, e);
+			partial.set(true);
+			return Optional.empty();
+		}
+	}
+
+	private static Optional<double[]> get(Future<Optional<double[]>> future, AtomicBoolean partial) {
+		try {
+			return future.get();
+		} catch (InterruptedException e) {
+			Thread.currentThread().interrupt();
+			partial.set(true);
+			return Optional.empty();
+		} catch (Exception e) {
+			partial.set(true);
+			return Optional.empty();
+		}
+	}
+}
