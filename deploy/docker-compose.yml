@@ -38,6 +38,9 @@ services:
       DOMAIN: ${DOMAIN}
       # 기본 주소로 넘길 주소들 (Caddyfile). 비우면 www.<DOMAIN>.
       REDIRECT_DOMAINS: ${REDIRECT_DOMAINS:-www.${DOMAIN}}
+      # DB 관리 화면(db.<DOMAIN>)의 팀 공용 아이디와 비밀번호 해시(bcrypt를 base64로). 비우면 아무도 모르는 비밀번호로 잠긴다.
+      DB_ADMIN_USER: ${DB_ADMIN_USER:-zipfit}
+      DB_ADMIN_PASSWORD_HASH: ${DB_ADMIN_PASSWORD_HASH:-JDJhJDE0JERHYVpjVVI0ZmN5U2tRaDhkU1duNmVqaWhZV2NGaDVWbGlodjQ1eHFCUU5qbTFrL05NTkI2}
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
       # 프론트 빌드 결과 (/home/ubuntu/frontend). deploy-frontend.sh가 releases/<커밋>에 빌드하고 current를 바꾼다.
@@ -46,6 +49,16 @@ services:
       - caddy_config:/config
     depends_on:
       - app
+      - adminer
+
+  # DB 관리 화면 (db.<DOMAIN>). 밖으로 열지 않고 caddy가 공용 비밀번호를 확인한 뒤 넘긴다.
+  # 로그인은 팀 전용 DB 계정(zipfit_team: 데이터 조회·추가·수정·삭제만, 테이블 삭제·구조 변경 불가)으로 한다.
+  adminer:
+    image: adminer:6.3.1-standalone
+    restart: unless-stopped
+    environment:
+      ADMINER_DEFAULT_SERVER: ${DB_HOST:-}
+    mem_limit: 128m
 
   # TURN (WebRTC 중계). 이동통신망처럼 P2P가 막히는 환경에서 영상을 중계한다.
   # 백엔드가 coturn의 use-auth-secret 방식으로 시간 제한 자격증명을 발급한다 (IceServerIssuer).

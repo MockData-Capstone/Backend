@@ -62,6 +62,37 @@ aws rds create-db-snapshot --db-instance-identifier zipfit-db --db-snapshot-iden
 
 **Neon에서 옮길 때 한 일 (참고)**: 자동 배포와 백엔드를 멈추고, `postgres:18` 컨테이너로 `pg_dump --no-owner --no-acl`을 떠서 `zipfit` 계정으로 넣은 뒤, 테이블별 행 수가 같은지 확인하고 `.env`를 바꿨다. 점검 시간은 37초였다. 옮기기 전 `.env`는 서버의 `~/.zipfit-env-before-rds`에 있고, Neon 시드니 프로젝트(`MockData-Prod`)는 되돌릴 때를 위해 당분간 남겨 둔다.
 
+### DB 관리 화면 (https://db.zipfitland.com)
+
+팀원이 브라우저에서 운영 DB를 보고 고칠 수 있는 Adminer 화면이다. RDS는 공개 주소가 없으므로 서버의 `adminer` 컨테이너를 거친다.
+
+1. 접속하면 **팀 공용 아이디·비밀번호**를 묻는다 (Caddy, `deploy/.env`의 `DB_ADMIN_USER`·`DB_ADMIN_PASSWORD_HASH`).
+2. Adminer 로그인: 시스템 `PostgreSQL`, 서버는 미리 채워짐(`DB_HOST`), 사용자 `zipfit_team`, 데이터베이스 `zipfit`.
+3. `zipfit_team`은 데이터 **조회·추가·수정·삭제만** 된다. 테이블 삭제·비우기(TRUNCATE)·구조 변경은 막혀 있다. 잘못 고쳤으면 매일 덤프에서 되살린다.
+
+두 비밀번호는 서버의 `~/.zipfit-db-admin`(본인만 읽기)에 있다. 바꿀 때:
+
+```bash
+# 공용 비밀번호: 해시를 만들어 .env의 DB_ADMIN_PASSWORD_HASH에 넣고 caddy를 다시 띄운다
+docker run --rm caddy:2 caddy hash-password --plaintext '<새 비밀번호>' | tr -d '\n' | base64 -w0
+cd ~/Backend/deploy && docker compose up -d caddy
+# DB 계정 비밀번호: 관리자로 접속해 ALTER ROLE zipfit_team PASSWORD '<새 비밀번호>';
+```
+
+`zipfit_team` 권한 (앱이 새로 만드는 테이블에도 자동 적용):
+
+```sql
+CREATE ROLE zipfit_team LOGIN PASSWORD '...';
+GRANT CONNECT ON DATABASE zipfit TO zipfit_team;
+GRANT USAGE ON SCHEMA public TO zipfit_team;
+GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO zipfit_team;
+GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO zipfit_team;
+ALTER DEFAULT PRIVILEGES FOR ROLE zipfit IN SCHEMA public GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO zipfit_team;
+ALTER DEFAULT PRIVILEGES FOR ROLE zipfit IN SCHEMA public GRANT USAGE, SELECT ON SEQUENCES TO zipfit_team;
+```
+
+DNS: Spaceship에 A 레코드 `db` → `3.38.18.55`.
+
 ## 1. EC2 (만들어 둠, 2026-11-22, 서울)
 
 | 리소스 | 값 |
