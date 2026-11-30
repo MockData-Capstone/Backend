@@ -1,6 +1,8 @@
 package com.mockdata.zipfit.listinglink;
 
+import static org.hamcrest.Matchers.allOf;
 import static org.hamcrest.Matchers.contains;
+import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.containsInAnyOrder;
 import static org.hamcrest.Matchers.startsWith;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -33,11 +35,12 @@ class ListingLinkIntegrationTest extends ScenarioTestSupport {
 			.andExpect(status().isOk())
 			.andExpect(jsonPath("$.region").value("성수역 인근 주택가"))
 			.andExpect(jsonPath("$.links[?(@.site == 'NAVER_LAND')].url").value(
-				contains(startsWith("https://fin.land.naver.com/map?center=127."))))
+				contains(allOf(startsWith("https://fin.land.naver.com/map?center=127."),
+					containsString("&tradeTypes=B2&"), containsString("&rentPrice=0-600000"),
+					containsString("&roomCount=RCF02")))))
 			.andExpect(jsonPath("$.links[?(@.site == 'NAVER_LAND')].appliedConditions[*]").value(
-				contains("LOCATION")))
-			.andExpect(jsonPath("$.links[?(@.site == 'NAVER_LAND')].excludedConditions[*]").value(
-				containsInAnyOrder("MONTHLY_RENT", "ROOM_TYPE")))
+				containsInAnyOrder("LOCATION", "MONTHLY_RENT", "ROOM_TYPE")))
+			.andExpect(jsonPath("$.links[?(@.site == 'NAVER_LAND')].excludedConditions[*]").isEmpty())
 			.andExpect(jsonPath("$.links[?(@.site == 'ZIGBANG')].fallback").value(contains(false)));
 
 		mockMvc.perform(bearer(get(path).param("candidateId", "9999"), s.guest())).andExpect(status().isNotFound());
