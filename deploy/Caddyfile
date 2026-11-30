@@ -24,7 +24,8 @@
 }
 
 # 다른 주소(www, 예전 DuckDNS 주소)로 들어오면 기본 주소(DOMAIN)로 넘긴다. 주소마다 인증서도 따로 받는다.
-# deploy/.env의 REDIRECT_DOMAINS (쉼표로 여러 개). DOMAIN과 같은 주소를 넣으면 caddy가 뜨지 않는다.
+# deploy/.env의 REDIRECT_DOMAINS. 여러 개면 "쉼표+공백"으로 구분한다 (예: "www.a.com, b.duckdns.org").
+# 쉼표 뒤에 공백이 없거나 DOMAIN과 같은 주소를 넣으면 caddy가 뜨지 않는다.
 # DNS가 없는 주소를 넣으면 그 주소의 인증서 발급만 계속 실패하고(로그에 남는다) 기본 주소는 영향이 없다.
 {$REDIRECT_DOMAINS} {
 	redir https://{$DOMAIN}{uri} permanent
