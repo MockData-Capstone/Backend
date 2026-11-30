@@ -62,6 +62,7 @@ public class FakeAiClient implements AiClient {
 				region + suffixes[i],
 				round(center[0] + (i - 1) * 0.003),
 				round(center[1] + (i - 1) * 0.004),
+				500,
 				"%s 조건으로 찾은 예시 위치입니다. (AI 서버 연동 전 임시 추천)".formatted(region),
 				null
 			));

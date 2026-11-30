@@ -17,7 +17,12 @@ public interface ListingSite {
 	/** 링크에 반영하는 조건. 나머지 조건은 링크에서 빼고 안내한다. */
 	Set<ListingCondition> supported();
 
-	String buildUrl(Candidate candidate, HouseCondition condition);
+	/** 좌표를 중심으로 지도를 열고, 사이트가 받는 조건을 넣은 검색 주소 */
+	String buildUrl(double latitude, double longitude, ListingFilter filter);
+
+	default String buildUrl(Candidate candidate, HouseCondition condition) {
+		return buildUrl(candidate.getLatitude(), candidate.getLongitude(), ListingFilter.of(condition));
+	}
 
 	/** 링크를 만들지 못하면 연결할 사이트 메인 페이지 */
 	String fallbackUrl();

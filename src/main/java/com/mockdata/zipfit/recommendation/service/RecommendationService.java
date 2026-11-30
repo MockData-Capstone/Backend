@@ -86,7 +86,7 @@ public class RecommendationService {
 			.findCandidateIds(workspaceId, recommendations.stream().map(Recommendation::getId).toList());
 		List<RecommendationsResponse.Item> items = recommendations.stream()
 			.map(r -> new RecommendationsResponse.Item(
-				r.getId(), r.getPlaceName(), r.getLatitude(), r.getLongitude(), r.getReason(), r.getKakaoPlaceId(),
+				r.getId(), r.getPlaceName(), r.getLatitude(), r.getLongitude(), r.getRadiusMeters(), r.getReason(), r.getKakaoPlaceId(),
 				candidateIds.containsKey(r.getId()), candidateIds.get(r.getId())
 			))
 			.toList();

@@ -41,6 +41,9 @@ public class Recommendation {
 
 	private Double longitude;
 
+	/** 추천 범위 반경(m). 지도에 원으로 표시한다. 반경을 주지 않는 AI 서버였으면 null (핀만 표시) */
+	private Integer radiusMeters;
+
 	@Column(length = REASON_MAX_LENGTH)
 	private String reason;
 
@@ -50,10 +53,18 @@ public class Recommendation {
 	public Recommendation(
 		Analysis analysis, String placeName, Double latitude, Double longitude, String reason, String kakaoPlaceId
 	) {
+		this(analysis, placeName, latitude, longitude, null, reason, kakaoPlaceId);
+	}
+
+	public Recommendation(
+		Analysis analysis, String placeName, Double latitude, Double longitude, Integer radiusMeters, String reason,
+		String kakaoPlaceId
+	) {
 		this.analysis = analysis;
 		this.placeName = placeName;
 		this.latitude = latitude;
 		this.longitude = longitude;
+		this.radiusMeters = radiusMeters;
 		this.reason = reason;
 		this.kakaoPlaceId = kakaoPlaceId;
 	}
