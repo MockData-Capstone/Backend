@@ -33,7 +33,7 @@ class ListingLinkIntegrationTest extends ScenarioTestSupport {
 			.andExpect(status().isOk())
 			.andExpect(jsonPath("$.region").value("성수역 인근 주택가"))
 			.andExpect(jsonPath("$.links[?(@.site == 'NAVER_LAND')].url").value(
-				contains(startsWith("https://new.land.naver.com/rooms?ms=37."))))
+				contains(startsWith("https://fin.land.naver.com/map?center=127."))))
 			.andExpect(jsonPath("$.links[?(@.site == 'NAVER_LAND')].appliedConditions[*]").value(
 				contains("LOCATION")))
 			.andExpect(jsonPath("$.links[?(@.site == 'NAVER_LAND')].excludedConditions[*]").value(

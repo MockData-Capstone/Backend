@@ -35,13 +35,14 @@ public class ListingSites {
 
 			@Override
 			public String buildUrl(Candidate candidate, HouseCondition condition) {
-				return String.format(Locale.ROOT, "https://new.land.naver.com/rooms?ms=%.6f,%.6f,16",
-					candidate.getLatitude(), candidate.getLongitude());
+				// 새 지도는 center=경도-위도. 소수 좌표를 넣으면 네이버가 자체 형식(base62)으로 바꿔 준다.
+				return String.format(Locale.ROOT, "https://fin.land.naver.com/map?center=%.6f-%.6f&zoom=16",
+					candidate.getLongitude(), candidate.getLatitude());
 			}
 
 			@Override
 			public String fallbackUrl() {
-				return "https://new.land.naver.com/";
+				return "https://fin.land.naver.com/map";
 			}
 		};
 	}
