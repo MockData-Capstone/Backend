@@ -121,6 +121,7 @@ cp deploy/.env.example deploy/.env
 chmod 600 deploy/.env
 openssl rand -hex 32      # TURN_SECRET에 넣을 값
 openssl rand -base64 48   # JWT_SECRET에 넣을 값
+openssl rand -base64 32   # RECORDING_ENCRYPTION_KEY에 넣을 값 (투어 녹화 암호화, 잃어버리면 녹화를 열 수 없다)
 nano deploy/.env          # 값 채우기 (저장: Ctrl+O, Enter / 나가기: Ctrl+X)
 ```
 

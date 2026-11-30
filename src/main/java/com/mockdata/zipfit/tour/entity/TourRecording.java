@@ -1,0 +1,145 @@
+package com.mockdata.zipfit.tour.entity;
+
+import com.mockdata.zipfit.tour.entity.RecordingEnums.RecordingEndReason;
+import com.mockdata.zipfit.tour.entity.RecordingEnums.RecordingStatus;
+import jakarta.persistence.Column;
+import jakarta.persistence.Entity;
+import jakarta.persistence.EnumType;
+import jakarta.persistence.Enumerated;
+import jakarta.persistence.GeneratedValue;
+import jakarta.persistence.GenerationType;
+import jakarta.persistence.Id;
+import jakarta.persistence.Index;
+import jakarta.persistence.Table;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.UUID;
+import lombok.AccessLevel;
+import lombok.Getter;
+import lombok.NoArgsConstructor;
+
+/**
+ * 투어 녹화 (TOUR-07~09). 방문자 기기가 송출하는 영상·음성을 조각으로 올리면 암호화해 저장한다.
+ * 참여자 모두가 동의해야 녹화가 시작되고, 보관 기간이 지나면 동의 기록과 함께 지운다.
+ * 투어·Workspace가 지워져도 파일 정리를 먼저 할 수 있게 외래 키 없이 ID만 둔다.
+ */
+@Entity
+@Table(name = "tour_recording", indexes = {
+	@Index(columnList = "workspace_id, id"),
+	@Index(columnList = "expires_at")
+})
+@Getter
+@NoArgsConstructor(access = AccessLevel.PROTECTED)
+public class TourRecording {
+
+	@Id
+	@GeneratedValue(strategy = GenerationType.IDENTITY)
+	private Long id;
+
+	@Column(name = "workspace_id", nullable = false)
+	private Long workspaceId;
+
+	@Column(nullable = false)
+	private Long tourId;
+
+	/** 동의를 받는 중이거나 녹화 중일 때만 tourId. 유일 제약으로 투어당 진행 중인 녹화를 1개로 막는다. */
+	@Column(unique = true)
+	private Long activeTourId;
+
+	@Column(nullable = false)
+	private Long recorderUserId;
+
+	@Column(nullable = false, length = 20)
+	private String recorderNickname;
+
+	@Enumerated(EnumType.STRING)
+	@Column(nullable = false, length = 20)
+	private RecordingStatus status;
+
+	@Enumerated(EnumType.STRING)
+	@Column(length = 30)
+	private RecordingEndReason endReason;
+
+	/** 동의 팝업에 보여 준 보관 기간(일). 동의 당시 값을 남긴다. */
+	@Column(nullable = false)
+	private int retentionDays;
+
+	/** 방문자 브라우저가 녹화하는 형식 (video/webm 또는 video/mp4) */
+	@Column(nullable = false, length = 100)
+	private String mimeType;
+
+	/** 암호화한 조각을 담는 폴더 이름. 서버가 만든 UUID만 쓴다. */
+	@Column(nullable = false, unique = true, length = 36)
+	private String storageKey;
+
+	@Column(nullable = false)
+	private int chunkCount;
+
+	/** 복호화한 영상 크기(바이트) */
+	@Column(nullable = false)
+	private long sizeBytes;
+
+	@Column(nullable = false)
+	private Instant requestedAt;
+
+	/** 모두 동의해 녹화를 시작한 시각 */
+	private Instant startedAt;
+
+	private Instant endedAt;
+
+	/** 이 시각이 지나면 영상과 동의 기록을 지운다. 녹화가 끝나면 끝난 시각부터 다시 잰다. */
+	@Column(name = "expires_at", nullable = false)
+	private Instant expiresAt;
+
+	public TourRecording(TourSession tour, Long recorderUserId, String recorderNickname, String mimeType,
+		Duration retention, Instant now) {
+		this.workspaceId = tour.getWorkspace().getId();
+		this.tourId = tour.getId();
+		this.activeTourId = tour.getId();
+		this.recorderUserId = recorderUserId;
+		this.recorderNickname = recorderNickname;
+		this.status = RecordingStatus.PENDING_CONSENT;
+		this.retentionDays = (int) retention.toDays();
+		this.mimeType = mimeType;
+		this.storageKey = UUID.randomUUID().toString();
+		this.requestedAt = now;
+		this.expiresAt = now.plus(retention);
+	}
+
+	public boolean isActive() {
+		return status.isActive();
+	}
+
+	public boolean isRecorder(Long userId) {
+		return recorderUserId.equals(userId);
+	}
+
+	/** 끝난 직후 잠깐은 마지막 조각을 받는다(방문자 기기가 녹화를 멈추며 남은 조각을 올린다). */
+	public boolean acceptsChunks(Instant now, Duration grace) {
+		return status == RecordingStatus.RECORDING
+			|| (status == RecordingStatus.COMPLETED && endedAt != null && endedAt.plus(grace).isAfter(now));
+	}
+
+	public boolean isPlayable() {
+		return status == RecordingStatus.COMPLETED && chunkCount > 0;
+	}
+
+	public void start(Instant now) {
+		this.status = RecordingStatus.RECORDING;
+		this.startedAt = now;
+	}
+
+	public void appendChunk(long bytes) {
+		this.chunkCount++;
+		this.sizeBytes += bytes;
+	}
+
+	/** 녹화 중이었으면 COMPLETED, 동의를 받는 중이었으면 CANCELLED로 끝낸다. */
+	public void finish(RecordingEndReason reason, Instant now) {
+		this.status = status == RecordingStatus.RECORDING ? RecordingStatus.COMPLETED : RecordingStatus.CANCELLED;
+		this.endReason = reason;
+		this.activeTourId = null;
+		this.endedAt = now;
+		this.expiresAt = now.plus(Duration.ofDays(retentionDays));
+	}
+}
