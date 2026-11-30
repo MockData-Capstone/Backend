@@ -7,6 +7,7 @@ import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.BDDMockito.given;
 import static org.mockito.BDDMockito.willAnswer;
+import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.doThrow;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -18,6 +19,9 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import com.jayway.jsonpath.JsonPath;
 import com.mockdata.zipfit.ai.AiClient;
 import com.mockdata.zipfit.ai.AiServerException;
+import com.mockdata.zipfit.ai.dto.Confidence;
+import com.mockdata.zipfit.ai.dto.VehicleAccess;
+import com.mockdata.zipfit.ai.dto.VehicleAccessResponse;
 import com.mockdata.zipfit.auth.AuthTestSupport;
 import com.mockdata.zipfit.candidate.repository.CandidateRepository;
 import com.mockdata.zipfit.candidate.service.CandidateService;
@@ -86,6 +90,21 @@ class CandidateIntegrationTest extends AuthTestSupport {
 			.andExpect(status().isOk())
 			.andExpect(jsonPath("$.items.length()").value(1))
 			.andExpect(jsonPath("$.items[0].location.slope.averagePercent").exists());
+	}
+
+	@Test
+	@DisplayName("LOC-02 AI가 건물 외곽선으로 계산한 골목 폭을 저장하고 후보지 입지 정보로 돌려준다")
+	void alleyWidth() throws Exception {
+		Fixture f = analyzedWorkspace();
+		doReturn(new VehicleAccessResponse(VehicleAccess.IMPOSSIBLE, "가장 좁은 곳이 약 2.4m", "건물 외곽선", Confidence.LOW, 2.4))
+			.when(aiClient).estimateVehicleAccess(any());
+
+		add(f.host(), f.workspaceId(), f.recommendationIds().get(0))
+			.andExpect(status().isCreated())
+			.andExpect(jsonPath("$.location.vehicleAccess.access").value("IMPOSSIBLE"))
+			.andExpect(jsonPath("$.location.vehicleAccess.widthMeters").value(2.4));
+		mockMvc.perform(bearer(get("/api/workspaces/%d/candidates".formatted(f.workspaceId())), f.guest()))
+			.andExpect(jsonPath("$.items[0].location.vehicleAccess.widthMeters").value(2.4));
 	}
 
 	@Test
