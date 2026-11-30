@@ -101,7 +101,7 @@ public class AnalysisWorker {
 			.ifPresent(analysis -> {
 				List<Recommendation> saved = recommendationRepository.saveAll(response.places().stream()
 					.map(place -> new Recommendation(analysis, truncate(place.placeName(), 100), place.latitude(),
-						place.longitude(), truncate(place.reason(), Recommendation.REASON_MAX_LENGTH),
+						place.longitude(), place.radiusMeters(), truncate(place.reason(), Recommendation.REASON_MAX_LENGTH),
 						place.kakaoPlaceId()))
 					.toList());
 				analysis.complete(jsonMapper.writeValueAsString(response.conditions()), Instant.now());

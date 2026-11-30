@@ -60,6 +60,7 @@ class RecommendationIntegrationTest extends AuthTestSupport {
 			.andExpect(jsonPath("$.analysis.conditions.avoidSlope").value(true))
 			.andExpect(jsonPath("$.items.length()").value(3))
 			.andExpect(jsonPath("$.items[0].latitude").exists())
+			.andExpect(jsonPath("$.items[0].radiusMeters").value(500))
 			.andExpect(jsonPath("$.items[0].reason").exists())
 			.andExpect(jsonPath("$.items[0].addedAsCandidate").value(false));
 	}
