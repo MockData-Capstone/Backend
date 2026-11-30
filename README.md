@@ -71,7 +71,7 @@
 | | `MEM-01~06` | 초대 링크 발급(7일 만료)·참여, 멤버 조회, 호스트 위임·내보내기·나가기 | P0 |
 | **1. 채팅** | `CHAT-01~02` | 실시간 채팅 전송(WebSocket)·대화 기록 조회. 대화 원본은 AI 분석의 입력 | P0 |
 | **2. AI 위치 추천** | `REC-01~03` | 로컬 LLM이 대화에서 **8가지 조건**(지역·보증금·월세·면적·편의시설·목적지·경사 조건·차량 조건) 추출 → 카카오 로컬 API로 후보 검증 → 추천 이유 생성 → **조건 제안**(대화에 없던 조건도 입지 분석 근거와 함께 제안) | P0 |
-| **3. 입지 분석** | `LOC-01~05` | 목적지까지 도보 경로 **경사도**(수치지형도 표고/DEM), **차량 진입성**(도로 폭·계단 공공데이터 + 촬영 지점 VLM 보완), 일조·소음 추정(P1), 로드뷰 직접 확인(P1) | P0 (일부 P1) |
+| **3. 입지 분석** | `LOC-01~05` | 목적지까지 도보 경로 **경사도**(수치지형도 표고/DEM), **차량 진입성**(건물 외곽선으로 계산한 골목 폭 + 촬영 지점 VLM, 판정이 없으면 프론트가 로드뷰 유무로 1차 판단), 일조(브이월드 건물정보 + 동지 태양 위치)·소음(주변 소음원 거리) 추정(P1), 로드뷰 직접 확인(P1) | P0 (일부 P1) |
 | **4. 후보지·비교** | `CAND-01~04`, `CMP-01` | 후보지 추가/조회/제외/이름 수정(좌표·이름만 저장), 경사도·진입성 비교표(요청 시 생성, 미저장) | P0 |
 | **5. 투표** | `VOTE-01~03` | 후보지별 찬성/반대 1표(변경 가능), 멤버별 기록·집계, "의견 갈림" 표시 | P0 |
 | **6. 조건 확정·매물 연동** | `COND-01~03`, `LINK-01~02` | LLM 추출 조건을 초기값으로 조건 확정(Workspace당 1건), 네이버부동산·직방 검색결과 **딥링크 생성**(크롤링 없음) | P0 |
@@ -105,33 +105,31 @@ flowchart TD
 
 ## Tech Stack
 
-### 확정 (`build.gradle` 기준)
+### 적용 (`build.gradle`·`deploy/` 기준, 2026-11-30)
 
 | 계층 | 기술 |
 |---|---|
 | **Language / Build** | Java 21, Gradle (Groovy DSL), Lombok |
-| **Framework** | Spring Boot 4.1.1 |
-| **Web / 실시간** | Spring Web MVC, Spring WebSocket |
-| **인증** | Spring Security, JWT (jjwt 0.12), 카카오·구글 OAuth 2.0 |
-| **DB** | Spring Data JPA + PostgreSQL |
+| **Framework** | Spring Boot 4.1.1 (Web MVC, WebSocket, Validation, Mail) |
+| **인증** | Spring Security, BCrypt, JWT (jjwt 0.12, 접근 토큰 30분 + 재발급 토큰 14일 httpOnly 쿠키), 카카오·구글 OAuth 2.0 |
+| **DB** | Spring Data JPA + PostgreSQL (배포: AWS RDS 서울, 팀 개발: Neon). 혼자 개발할 때는 H2(PostgreSQL 모드)도 된다 |
+| **실시간** | 순수 WebSocket 3종 (`/ws/workspaces`, `/ws/signaling`, `/ws/notifications`). STOMP는 쓰지 않는다 |
+| **WebRTC** | 브라우저 내장 WebRTC + STUN(구글 공개) + TURN(coturn, 시간 제한 자격증명) |
+| **외부 연동** | 카카오 로컬 장소 검색(소음 추정), 브이월드 GIS건물통합정보(일조 추정), Gmail SMTP(비밀번호 재설정 메일) |
+| **AI 서버** | 자체 GPU 서버의 AI 서버를 HTTP로 호출 (`AI_BASE_URL`, 아래 "AI 서버 연동"). 비우면 `FakeAiClient` 가짜 응답 |
+| **인프라** | AWS EC2 서울(t4g.small, Docker Compose: 백엔드 + Caddy HTTPS + coturn) + RDS PostgreSQL, 도메인 `zipfitland.com` (`www`·예전 `zipfit.duckdns.org`는 넘김) |
+| **CI/CD** | GitHub Actions(테스트 → ARM 이미지를 GHCR에 푸시) → 서버 타이머가 2분마다 `main` 이미지를 받아 교체 ([`deploy/README.md`](./deploy/README.md)) |
 
-### 예정 (미적용 — PRD/기능명세서 기준)
+### 아직 적용하지 않은 것
 
-| 계층 | 기술 | 용도 |
+| 계층 | 기술 | 지금 상태 |
 |---|---|---|
-| **인증** | BCrypt | 자체 가입·로그인 비밀번호 (AUTH-01·03, P1) |
-| **마이그레이션** | Flyway | DDL 버전 관리 |
-| **공간 데이터** | PostGIS 또는 `latitude`/`longitude` 컬럼 | 후보지·추천 위치 좌표 저장 |
-| **로컬 LLM** | 한국어 오픈소스 LLM (7~8B급) + LoRA/QLoRA 파인튜닝 | 대화 → 8종 조건 추출(JSON 스키마 강제), 추천 이유 생성. **외부 API로 전송 금지**(NFR-016) |
-| **VLM** | Qwen3-VL-32B (4bit 양자화, 미리 계산 전용) → 8B와 비교 후 확정 | 차량 진입성 판정·근거 문장 생성 (촬영 지점 한정) |
-| **GPU 서버** | 자체 서버 (사양 TBD, VLM 30B급 실행 24GB↑/파인튜닝 48GB↑ 필요) | LLM·VLM 추론. LLM·VLM은 시간 분할로 GPU 공유 |
-| **WebRTC** | 브라우저 내장 WebRTC API + STUN/TURN 서버 | P2P 우선, TURN 중계 전환, 시간 제한 자격증명 발급 |
-| **외부 연동** | 카카오맵 로컬/로드뷰/도보경로 API, 국토지리정보원 수치지형도·DEM·정밀도로지도 | REC·LOC 기능 — **키는 서버에서만 보관**, 응답은 저장·가공 금지(NFR-013) |
-| **웹 푸시** | Web Push (VAPID) | 브라우저 종료 상태 알림 (NOTI-04/05, P2) |
-| **인프라** | AWS EC2(Docker) + RDS(PostgreSQL) + S3 | 배포 |
-| **CI/CD** | GitHub Actions | 빌드/테스트 → EC2 배포 |
+| **마이그레이션** | Flyway | 미도입. `ddl-auto=update`로 테이블을 만든다 |
+| **공간 데이터** | PostGIS | 미도입. `latitude`/`longitude` 컬럼에 저장한다 |
+| **파일 저장** | S3 | 미도입. 프로필 이미지는 서버 디스크(Docker 볼륨)에 저장한다 |
+| **웹 푸시** | Web Push (VAPID) | 구독 저장까지만. 실제 발송은 로그만 남긴다 (NOTI-04/05, P2) |
 
-> **TBD** — 인증 토큰 구조(접근/재발급 토큰, 기능명세서 7장 #28), 도보 경로 데이터 출처(카카오 vs TMAP vs OSM, PRD Q5), GPU 서버 사양(PRD Q4) 등은 미결이다. 착수 전 `PRD.md` 10장 "미결 사항"을 먼저 확인할 것.
+> 로컬 LLM(대화 → 조건 추출·추천 이유)과 VLM(촬영 지점 차량 진입 판정)은 이 저장소가 아니라 AI 서버에서 돈다. 백엔드는 대화를 익명화해 AI 서버로 보내고 결과만 저장한다 (NFR-016).
 
 ---
 
@@ -215,37 +213,37 @@ java -jar build/libs/*.jar
 
 | 변수 | 설명 | 예시 | 필수 |
 |---|---|---|---|
-| `DB_URL` | PostgreSQL 접속 URL | `jdbc:postgresql://localhost:5432/zipfit` | ✅ |
-| `DB_USERNAME` | DB 사용자 | `zipfit` | ✅ |
-| `DB_PASSWORD` | DB 비밀번호 | - | ✅ |
-| `JWT_SECRET` | JWT 서명 키 (256bit 이상) | - | ✅ (인증 구현 후) |
-| `JWT_ACCESS_EXPIRE` | Access Token 만료 (Duration) | `30m` (기본값) | ⬜ |
-| `JWT_REFRESH_EXPIRE` | Refresh Token 만료 (Duration) | `14d` (기본값) | ⬜ |
-| `KAKAO_REST_API_KEY` | 카카오 REST API 키 (로그인, 소음 추정용 장소 검색) | - | ✅ (FR-000, REC, LOC) |
-| `VWORLD_API_KEY` | 브이월드 인증키 (일조 추정용 GIS건물통합정보). 없으면 일조는 "정보 없음" | - | ⬜ (LOC-04) |
-| `VWORLD_DOMAIN` | 그 인증키에 등록한 서비스 URL. 로컬에서도 같은 값을 보낸다 | `zipfit.duckdns.org` | ⬜ (LOC-04) |
-| `KAKAO_CLIENT_SECRET` | 카카오 로그인 Client Secret | - | ✅ (AUTH-02) |
-| `KAKAO_REDIRECT_URI` | 카카오 로그인 콜백 URI (프론트 콜백 페이지) | `http://localhost:5173/oauth/kakao/callback` | ✅ (AUTH-02) |
-| `KAKAO_ADMIN_KEY` | 탈퇴 시 카카오 연결 끊기용 어드민 키 | - | ⬜ (AUTH-06, 없으면 연결 끊기 생략) |
-| `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | 구글 OAuth 2.0 클라이언트 | - | ✅ (AUTH-02) |
-| `GOOGLE_REDIRECT_URI` | 구글 로그인 콜백 URI (프론트 콜백 페이지) | `http://localhost:5173/oauth/google/callback` | ✅ (AUTH-02) |
+| `DB_URL` | PostgreSQL 접속 URL (H2로 혼자 돌릴 때는 `jdbc:h2:mem:...`) | `jdbc:postgresql://localhost:5432/zipfit` | ✅ |
+| `DB_USERNAME` / `DB_PASSWORD` | DB 계정 | `zipfit` / - | ✅ |
+| `DB_POOL_SIZE` / `DB_CONNECTION_TIMEOUT` | 커넥션 풀 크기 / 연결 대기(ms) | `5` / `30000` (기본값) | ⬜ |
+| `JWT_SECRET` | JWT 서명 키 (32바이트 이상) | `openssl rand -base64 48` | ✅ |
+| `JWT_ACCESS_EXPIRE` / `JWT_REFRESH_EXPIRE` | 접근 / 재발급 토큰 만료 (Duration) | `30m` / `14d` (기본값) | ⬜ |
+| `AUTH_COOKIE_SECURE` / `AUTH_COOKIE_SAME_SITE` / `AUTH_COOKIE_DOMAIN` | 재발급 토큰 쿠키 속성. 프론트·백엔드 도메인이 다르면 `true` / `None` | `false` / `Lax` / 비움 (기본값) | ⬜ |
 | `CORS_ALLOWED_ORIGINS` | 프론트 origin (쉼표 구분) | `http://localhost:5173` | ⬜ |
 | `FRONTEND_URL` | 비밀번호 재설정 메일 링크의 프론트 주소 | `http://localhost:5173` | ⬜ (AUTH-07) |
-| `spring.mail.*`, `MAIL_FROM` | SMTP 설정 / 보내는 주소. 없으면 메일 대신 서버 로그에 출력 | Gmail 앱 비밀번호 등 | ⬜ (AUTH-07) |
-| `STORAGE_LOCAL_DIR`, `PUBLIC_BASE_URL` | 업로드 파일 저장 폴더 / 이미지 URL 앞부분 (S3 도입 전) | `uploads`, `http://localhost:8080` | ⬜ (AUTH-05) |
+| `KAKAO_REST_API_KEY` | 카카오 REST API 키 (로그인, 소음 추정용 장소 검색) | - | ✅ (AUTH-02, LOC-04) |
+| `KAKAO_CLIENT_SECRET` | 카카오 로그인 Client Secret (켰을 때만) | - | ⬜ (AUTH-02) |
+| `KAKAO_REDIRECT_URI` | 카카오 로그인 콜백 URI (프론트 콜백 페이지) | `http://localhost:5173/oauth/kakao/callback` | ⬜ (AUTH-02) |
+| `KAKAO_ADMIN_KEY` | 탈퇴 시 카카오 연결 끊기용 어드민 키 | - | ⬜ (AUTH-06, 없으면 연결 끊기 생략) |
+| `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | 구글 OAuth 2.0 클라이언트 | - | ⬜ (AUTH-02) |
+| `GOOGLE_REDIRECT_URI` | 구글 로그인 콜백 URI | `http://localhost:5173/oauth/google/callback` | ⬜ (AUTH-02) |
+| `MAIL_USERNAME` / `MAIL_PASSWORD` | 메일 발송용 Gmail 주소 / 앱 비밀번호 16자리 | - | ✅ (AUTH-07, 없이 돌리려면 `spring.mail.*` 주석 처리 → 링크를 서버 로그에 출력) |
+| `MAIL_FROM` | 보내는 주소 | `MAIL_USERNAME`과 같음 (기본값) | ⬜ |
+| `INVITATION_EXPIRATION` | 초대 링크 만료 (Duration) | `7d` (기본값) | ⬜ (MEM-01) |
+| `STORAGE_LOCAL_DIR` / `PUBLIC_BASE_URL` | 업로드 파일 저장 폴더 / 이미지 URL 앞부분 | `uploads` / `http://localhost:8080` | ⬜ (AUTH-05) |
 | `RECORDING_DIR` | 투어 녹화(암호화한 조각) 저장 폴더. `/uploads`처럼 공개로 서빙하지 않는다 | `recordings` (기본값) | ⬜ (TOUR-07) |
 | `RECORDING_ENCRYPTION_KEY` | 녹화 암호화 키 (Base64 32바이트, `openssl rand -base64 32`). 비우면 `JWT_SECRET`에서 만든다(개발용). 바꾸면 기존 녹화를 열 수 없다 | - | ✅ (배포, TOUR-07) |
 | `RECORDING_RETENTION` | 녹화 보관 기간 (Duration). 동의 팝업에 그대로 보인다 | `30d` (기본값) | ⬜ (TOUR-09) |
 | `RECORDING_MAX_SIZE` | 녹화 1개 최대 크기 (넘으면 녹화를 끝낸다) | `500MB` (기본값) | ⬜ (TOUR-07) |
-| `LLM_MODEL_PATH` | 로컬 LLM 모델 경로/엔드포인트 | - | ✅ (REC-01) |
-| `VLM_MODEL_PATH` | VLM(Qwen3-VL) 모델 경로/엔드포인트 | - | ✅ (LOC-02, 촬영 지점) |
-| `GPU_SERVER_URL` | 자체 GPU 추론 서버 주소 | - | ✅ (REC, LOC) |
-| `TURN_SERVER_URL` / `TURN_SECRET` | TURN 서버 주소, 시간 제한 자격증명 발급용 시크릿 | - | ✅ (TOUR, SIG) |
-| `STUN_SERVER_URL` | STUN 서버 주소 | `stun:stun.l.google.com:19302` | ✅ (TOUR) |
-| `WEB_PUSH_VAPID_PUBLIC_KEY` / `WEB_PUSH_VAPID_PRIVATE_KEY` | 웹 푸시 VAPID 키 쌍 | - | ⬜ (NOTI-04, P2) |
-| `INVITE_LINK_TTL_DAYS` | 초대 링크 만료일 | `7` | ⬜ |
-| `TOUR_MAX_PARTICIPANTS` | 그룹 투어 최대 인원 | `6` (4인부터 검증, NFR-002) | ⬜ |
-| `CHAT_MESSAGE_MAX_LENGTH` | 채팅 메시지 최대 길이 (제안) | `1000` | ⬜ |
+| `AI_BASE_URL` | AI 서버 주소. 비우면 `FakeAiClient` 가짜 응답 | - | ⬜ (REC, LOC-01·02) |
+| `AI_READ_TIMEOUT` | AI 서버 응답 대기 | `30s` (기본값) | ⬜ |
+| `VWORLD_API_KEY` | 브이월드 인증키 (일조 추정용 GIS건물통합정보). 없으면 일조는 "정보 없음" | - | ⬜ (LOC-04) |
+| `VWORLD_DOMAIN` | 그 인증키에 등록한 서비스 URL. 로컬에서도 같은 값을 보낸다 | `zipfit.duckdns.org` | ⬜ (LOC-04) |
+| `WEBRTC_STUN_URLS` | STUN 서버 (쉼표 구분) | `stun:stun.l.google.com:19302` (기본값) | ⬜ (TOUR) |
+| `WEBRTC_TURN_URLS` / `WEBRTC_TURN_SECRET` | TURN 서버 주소 / coturn `static-auth-secret`과 같은 값. 비우면 STUN만 준다 | - | ⬜ (TOUR, SIG) |
+| `WEBPUSH_VAPID_PUBLIC_KEY` | 웹 푸시 VAPID 공개키. 비우면 웹 푸시 미사용 | - | ⬜ (NOTI-04, P2) |
+
+설정값 중 환경 변수로 바꾸지 않는 것(`application.properties`에 고정): 투어 최대 인원 6명(`tour.max-participants`), 방문자 재참여 대기 3분, 가위바위보 라운드 10초, AI 분석에 넣는 최근 메시지 300개·분석 제한 5분, 비밀번호 재설정 링크 30분. 배포 서버의 값은 `deploy/.env`([`deploy/README.md`](./deploy/README.md))에서 정한다.
 
 > ⚠️ OpenAI 등 **외부 LLM API 키는 두지 않는다.** 대화 분석은 반드시 자체 GPU 서버의 로컬 LLM에서만 처리한다(NFR-016).
 
@@ -259,26 +257,30 @@ java -jar build/libs/*.jar
 src/main/java/com/mockdata/zipfit/
 ├── ZipfitApplication.java    # 엔트리포인트
 │
-├── auth/                      # AUTH-01~09: 회원가입, 카카오/자체 로그인, 토큰 재발급
+├── auth/                      # AUTH-01~09: 회원가입, 카카오/구글/자체 로그인, 토큰 재발급, 내 정보 (oauth/: 공급자 연동)
 ├── workspace/                 # WS-01~04, MEM-01~06: Workspace, 멤버, 초대 링크
 ├── chat/                      # CHAT-01~02: 채팅 메시지, Workspace 소켓(/ws/workspaces)
-├── recommendation/            # REC-01~03: 로컬 LLM 호출, 조건 추출, 조건 제안
-├── location/                  # LOC-01~05: 경사도·진입성 산출, 일조·소음, 로드뷰
-├── candidate/                 # CAND-01~04: 후보지 CRUD
-├── compare/                   # CMP-01: 비교표 생성 (요청 시, 미저장)
+├── ai/                        # AI 서버 클라이언트 (HttpAiClient / AI_BASE_URL이 없으면 FakeAiClient), 요청·응답 DTO
+├── recommendation/            # REC-01~02: AI 분석 요청·상태, 추천 위치
+├── location/                  # LOC-04: 일조(sunlight/, building/ 브이월드)·소음(noise/, place/ 카카오 장소 검색) 추정
+├── candidate/                 # CAND-01~04: 후보지 CRUD, 입지 정보(LocationInfo: 경사도·진입성·골목 폭·일조·소음) 저장
+├── comparison/                # CMP-01: 비교표 생성 (요청 시, 미저장)
 ├── vote/                      # VOTE-01~03: 후보지 투표
-├── condition/                 # COND-01~03: 확정 조건
-├── listinglink/               # LINK-01~02: 매물 검색 딥링크 생성
+├── condition/                 # COND-01~03: 확정 조건, REC-03: 조건 제안
+├── listinglink/               # LINK-01~02: 매물 검색 딥링크 생성 (ListingSites)
 ├── minigame/                  # GAME-01~06: 방문자 선정 미니게임
-├── tour/                      # TOUR-01~09: 실시간 투어 세션 관리, 녹화(동의·암호화 저장·자동 삭제)
-├── signaling/                 # SIG-01~06: WebRTC 시그널링 (SDP/ICE 중계)
-├── notification/               # NOTI-01~05: 알림 발송, 알림함, 웹 푸시 구독
+├── tour/                      # TOUR-01~09: 실시간 투어 세션 관리, ICE 서버 자격증명, 녹화(동의·암호화 저장·자동 삭제)
+├── signaling/                 # SIG-01~06: WebRTC 시그널링 소켓 (SDP/ICE 중계)
+├── notification/              # NOTI-01~05: 알림 발송, 알림함, 웹 푸시 구독
 └── common/
     ├── config/                # SecurityConfig, WebSocketConfig
+    ├── dto/, entity/          # 공통 응답·기반 엔티티
     ├── event/                 # 도메인 간 이벤트 (Workspace 삭제·회원 탈퇴 정리, 실시간 통지)
-    ├── exception/              # GlobalExceptionHandler
-    ├── security/               # JwtAuthenticationFilter, CurrentUser
-    └── websocket/              # WebSocket 인증·연결 관리·메시지 형식
+    ├── exception/             # GlobalExceptionHandler
+    ├── mail/                  # 비밀번호 재설정 메일
+    ├── security/              # JwtAuthenticationFilter, CurrentUser
+    ├── storage/               # 업로드 파일 저장 (로컬 디스크)
+    └── websocket/             # WebSocket 인증·연결 관리·메시지 형식
 ```
 
 ### 도메인 패키지 내부 규칙
@@ -295,7 +297,7 @@ src/main/java/com/mockdata/zipfit/
 - **Controller는 로직을 갖지 않는다.** 검증 후 Service 호출까지만.
 - **엔티티를 API 응답으로 직접 반환하지 않는다.** 반드시 DTO 변환.
 - 도메인 간 호출은 **Service 레이어를 통해서만** 한다 (Repository 직접 참조 금지).
-- 비교표(`compare`)·매물 검색 링크(`listinglink`)·시그널링 메시지는 **영속화하지 않는다** — 요청 시 계산/중계만 한다([`기능명세서.md`](./기능명세서.md) 4장 CRUD 매트릭스 참고).
+- 비교표(`comparison`)·매물 검색 링크(`listinglink`)·시그널링 메시지는 **영속화하지 않는다** — 요청 시 계산/중계만 한다([`기능명세서.md`](./기능명세서.md) 4장 CRUD 매트릭스 참고).
 
 ---
 
@@ -493,9 +495,11 @@ src/main/java/com/mockdata/zipfit/
 |---|---|---|
 | `POST /api/ai/recommendations` | `{ workspaceId, messages: [{ speaker: "멤버1", content, sentAt }] }` | `{ conditions: { region, depositMin/Max, monthlyRentMin/Max, roomType, areaMin/Max, facilities, destinations, avoidSlope, needVehicleAccess }, places: [{ placeName, latitude, longitude, reason, kakaoPlaceId }] }` |
 | `POST /api/ai/slope` | `{ latitude, longitude, destinations }` | `{ averagePercent, maxPercent, grade: GENTLE\|MODERATE\|STEEP, destination, source, confidence: HIGH\|LOW }` |
-| `POST /api/ai/vehicle-access` | `{ latitude, longitude }` | `{ access: POSSIBLE\|LIMITED\|IMPOSSIBLE\|UNKNOWN, reason, source, confidence }` |
+| `POST /api/ai/vehicle-access` | `{ latitude, longitude }` | `{ access: POSSIBLE\|LIMITED\|IMPOSSIBLE\|UNKNOWN, reason, source, confidence, widthMeters }` |
 
 - 금액은 만원, 면적은 ㎡ 단위다. 대화에 없던 조건은 null이다.
+- `widthMeters`는 큰길에서 후보지까지 가는 길의 가장 좁은 폭(m)이다. AI 서버가 건물 외곽선으로 계산했을 때만 있고, 팀 촬영 사진으로 판정했거나 자료 밖이면 null이다. 후보지 응답에는 `location.vehicleAccess.widthMeters`로 나간다 (LOC-02). 모르는 응답 필드는 무시한다.
+- 경사도·진입성은 후보지를 추가할 때 한 번 받아 `location_info`에 저장한다. 일조·소음도 그때 백엔드가 직접 계산해 함께 저장하고, 실패해 비어 있으면 서버가 다시 시작할 때 채운다 (LOC-04).
 - 대화는 회원 ID 대신 "멤버1"처럼 익명으로 보내고, 탈퇴한 회원의 메시지는 보내지 않는다 (NFR-016).
 
 ### 구현 예정
@@ -515,7 +519,7 @@ src/main/java/com/mockdata/zipfit/
 | 회원 탈퇴 `DELETE /api/users/me` | 채팅은 '탈퇴한 사용자'로 유지 | 내용을 지우고 `deleted: true`로 남긴다 (AUTH-06, NFR-016) |
 | 내 정보 화면 카카오 연동 | 행 없음 | `POST /api/users/me/social/kakao` (AUTH-08) |
 | 구글 로그인 | 행 없음 | `/api/auth/google/...` 구현됨 (팀 결정 필요) |
-| 경사도·차량 진입 `/api/ai/slope`, `/vehicle-access` | 로드뷰 이미지 AI 분석으로 보완 | 공공데이터 + 팀 촬영 이미지 VLM. 로드뷰는 분석하지 않는다 (LOC-01·02, PRD 3장·9장) |
+| 경사도·차량 진입 `/api/ai/slope`, `/vehicle-access` | 로드뷰 이미지 AI 분석으로 보완 | 공공데이터 + 건물 외곽선 골목 폭 + 팀 촬영 이미지 VLM. 로드뷰 이미지는 분석하지 않는다. 프론트는 카카오 JS SDK로 후보지 50m 안에 로드뷰가 **있는지만** 확인해, AI 판정이 없을 때 1차 판단으로 쓴다 (LOC-01·02, PRD 3장·9장) |
 | 후보지 조회 | 확장 정보 요약 포함 | 입지 정보(경사도·진입성) 요약 (확장 정보 EXT 삭제, v0.9) |
 | 비교표 `POST /comparisons` | 비교표를 생성·저장하고 GET으로 조회, 일조량·소음 포함 | 저장하지 않고 GET·POST 모두 요청 시 생성. 경사도·진입성·일조·소음·투표 (CMP-01, LOC-04) |
 | 후보지 상세·이름 수정 | 행 없음 | `GET`·`PATCH /api/candidates/{id}` (CAND-02·04) |
@@ -531,8 +535,9 @@ src/main/java/com/mockdata/zipfit/
 
 - **RDBMS**: PostgreSQL
 - **ORM**: Spring Data JPA (Hibernate)
-- **마이그레이션**: Flyway 도입 예정 — `src/main/resources/db/migration/V{n}__{description}.sql`
-- **공간 데이터**: 위치 좌표는 PostGIS 도입 후 `geography(Point, 4326)` 사용 예정 (도입 전에는 `latitude` / `longitude` 컬럼 분리 저장)
+- **배포 DB**: AWS RDS PostgreSQL 18 (서울, `zipfit-db`). 매일 새벽 3시 덤프를 서버에 7개 남긴다 ([`deploy/README.md`](./deploy/README.md) 0장)
+- **마이그레이션**: Flyway는 아직 도입하지 않았다. 배포 서버도 `ddl-auto=update`로 테이블을 만든다
+- **공간 데이터**: PostGIS 없이 `latitude` / `longitude` 컬럼에 나눠 저장한다
 
 ### 개발 중 설정
 
@@ -540,13 +545,13 @@ src/main/java/com/mockdata/zipfit/
 spring:
   jpa:
     hibernate:
-      ddl-auto: update   # 로컬 개발 한정. Flyway 도입 후 validate 로 전환
+      ddl-auto: update   # 지금은 배포 서버도 이 설정이다. Flyway 도입 후 validate 로 전환
     properties:
       hibernate:
         format_sql: true
 ```
 
-> ⚠️ 운영 환경에서 `ddl-auto: update` 사용 금지. Flyway 도입 후 반드시 `validate`로 변경할 것.
+> ⚠️ 운영에서 `ddl-auto: update`는 컬럼 추가만 하고 이름 변경·삭제는 반영하지 않는다. 엔티티 필드 이름을 바꾸거나 지울 때는 RDS에서 직접 고치거나 Flyway를 먼저 도입할 것.
 
 ### 주요 제약 (기능명세서 4장 CRUD 매트릭스 기준)
 
@@ -562,7 +567,7 @@ spring:
 | `recording_consent` | `UNIQUE (recording_id, user_id)` | 참여자별 동의·거절·시각·안내 문구 버전 기록. 녹화와 함께 지운다 |
 | `candidate` | 좌표+이름만 저장 (시설 정보 컬럼 없음) | 카카오 API 응답 비저장 원칙 (NFR-013) |
 | `recommendation` | 좌표·장소명·추천 이유만 저장 | 시설 정보는 조회 시마다 재조회 |
-| `location_info` | 저장 여부는 경로 데이터 출처 확정 후 결정 (미결) | 카카오 도보 경로 응답은 저장 불가 — 요청 시 재계산 가능성 있음 |
+| `location_info` | 후보지당 1건. 경사도·차량 진입(골목 폭 `vehicle_width_meters` 포함)·일조·소음 결과만 저장 | AI 서버·공공데이터로 계산한 결과라 저장한다. 카카오 장소 검색 응답 자체는 저장하지 않는다 |
 
 > 비교표(`CMP-01`), 매물 검색 링크(`LINK-01~02`), 시그널링 메시지(`SIG-02`)는 **테이블로 저장하지 않는다.**
 
@@ -590,7 +595,7 @@ spring:
 - 가입 시 개인정보 수집·이용 동의를 받고 처리방침을 게시한다.
 - **대화 분석은 자체 서버의 로컬 LLM에서만 처리하며 외부 LLM API로 절대 전송하지 않는다.**
 - 대화 원본은 Workspace 삭제 또는 회원 탈퇴 시 파기한다(탈퇴 시 메시지는 내용만 삭제, 레코드는 유지).
-- 현장 촬영 이미지의 얼굴·번호판은 학습·공개 전 비식별 처리한다.
+- 현장 촬영 이미지의 얼굴·번호판 블러(비식별) 처리는 하지 않기로 했다 (2026-11-30 결정: 처리에 드는 자원이 커서 제외).
 
 ### 4. API 키 보관 (NFR-013)
 
@@ -730,7 +735,9 @@ docs: README를 기능명세서 v0.9 기준으로 갱신
 |---|---|---|
 | PRD | 문제 정의, 목표, 성공 지표, 요구사항(FR/NFR), 릴리스 범위, 리스크 | [`PRD.md`](./PRD.md) (로컬) · [Notion](https://app.notion.com/p/3ffb90513fa081478a30fd5e21aa6743) (원본) |
 | 기능명세서 | 기능 ID별 CRUD·액터·입력·처리·예외 상세 | [`기능명세서.md`](./기능명세서.md) (로컬) · [Notion](https://app.notion.com/p/3ffb90513fa08135b7d9e3e1e0cbe012) (원본) |
-| API 명세서 | 엔드포인트 상세 스펙 | ERD 작성 후 기능명세서 v0.9 기준으로 재작성 예정 (Notion) |
+| API 명세서 | 엔드포인트 설명 (노션 미러, 2026-11-01 기준) | [`API명세서.md`](./API명세서.md). 실제 구현은 이 README의 [API 개요](#api-개요)가 기준 |
+| 배포 | EC2·RDS·도메인·자동 배포·DB 백업 | [`deploy/README.md`](./deploy/README.md) |
+| 프론트 진행현황 | 백엔드 기능별 프론트 화면 연결 현황 | [`백엔드_진행현황_프론트요청사항.md`](./백엔드_진행현황_프론트요청사항.md) |
 | 화면 설계 / 기술 설계 문서 / ERD | - | TBD |
 
 > ⚠️ 이 저장소의 `PRD.md` / `기능명세서.md`는 **Notion 게스트 권한만 있어 Claude 연동이 안 되는 팀원을 위한 로컬 사본**이다. 두 문서는 서로 다른 세션에서 수정될 수 있으므로, **내용이 바뀌면 Notion 원본도 함께 갱신**해야 한다. 최신성이 의심되면 Notion 쪽을 신뢰할 것.
