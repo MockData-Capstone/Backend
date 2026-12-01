@@ -157,16 +157,33 @@ HTTPS 인증서는 Caddy가 주소마다 Let's Encrypt에서 자동으로 받는
 
 팀원이 접속하려면 계정 관리자에게 IAM Identity Center 사용자(또는 IAM 사용자)를 받아 1번부터 진행한다.
 
-## 4. 설정 파일 만들기 (서버에서)
+## 4. 설정·비밀값 (AWS Parameter Store)
+
+설정과 비밀값은 **AWS Systems Manager Parameter Store**에 `/zipfit/prod/<키>` 이름으로 둔다 (SecureString, AWS 관리형 키로 암호화, 표준 파라미터라 무료).
+키 목록과 뜻은 `.env.example`과 같다. 서버의 `deploy/.env`는 `render-env.sh`가 이 값으로 만드는 결과물이라 **직접 고치지 않는다**.
+
+- 서버의 IAM 역할 `zipfit-backend-role`이 인라인 정책 `zipfit-read-params`로 `/zipfit/prod/*`를 읽기만 한다. 서버에 AWS 키를 두지 않는다.
+- 자동 배포 타이머(2분마다)가 `.env`를 다시 만들고, 값이 바뀌었으면 백엔드를 다시 띄운다. 읽지 못하면 기존 `.env`로 계속 돈다.
+- `APP_TAG`, `TURN_PUBLIC_IP`, `TURN_PRIVATE_IP`는 `deploy.sh`가 직접 적는 값이라 Parameter Store에 넣지 않는다.
+- 값을 바꾼 기록은 Parameter Store 버전 기록과 CloudTrail에 남는다. 이전 값으로 되돌릴 수도 있다.
+
+값 바꾸기 (프로젝트에 접근할 수 있는 팀원 PC에서):
 
 ```bash
-cd ~/Backend
-cp deploy/.env.example deploy/.env
-chmod 600 deploy/.env
-openssl rand -hex 32      # TURN_SECRET에 넣을 값
-openssl rand -base64 48   # JWT_SECRET에 넣을 값
-openssl rand -base64 32   # RECORDING_ENCRYPTION_KEY에 넣을 값 (투어 녹화 암호화, 잃어버리면 녹화를 열 수 없다)
-nano deploy/.env          # 값 채우기 (저장: Ctrl+O, Enter / 나가기: Ctrl+X)
+aws ssm put-parameter --region ap-northeast-2 --type SecureString --overwrite \
+  --name /zipfit/prod/JWT_SECRET --value '<새 값>'
+# 2분 안에 서버가 반영한다. 바로 반영하려면 서버에서: bash ~/Backend/deploy/deploy.sh
+# 프론트 빌드에 들어가는 VITE_KAKAO_JS_KEY는 바꾼 뒤 서버에서 bash ~/Backend/deploy/deploy-frontend.sh
+```
+
+확인 (값은 출력하지 않는다): 서버에서 `bash ~/Backend/deploy/render-env.sh --check` → Parameter Store와 `.env`가 다른 키 이름만 보여 준다.
+
+새 서버를 만들 때: `setup.sh`가 AWS CLI를 설치한다. 키 만들기는 아래처럼 한다.
+
+```bash
+openssl rand -hex 32      # TURN_SECRET
+openssl rand -base64 48   # JWT_SECRET
+openssl rand -base64 32   # RECORDING_ENCRYPTION_KEY (투어 녹화 암호화, 잃어버리면 녹화를 열 수 없다)
 ```
 
 ## 5. 백엔드 배포 (자동 배포)

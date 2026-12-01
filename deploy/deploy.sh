@@ -2,7 +2,10 @@
 # 서버에서 백엔드를 배포한다. 이미지는 GitHub Actions가 테스트를 통과한 커밋으로 만들어 GHCR에 올린다.
 # 사용: bash deploy/deploy.sh [브랜치]           브랜치(기본 main) 코드와 그 브랜치의 최신 이미지로 배포
 #       bash deploy/deploy.sh [브랜치] --build   이미지를 받지 않고 서버에서 직접 빌드 (GHCR을 쓸 수 없을 때)
-#       bash deploy/deploy.sh --auto             새 이미지가 올라왔을 때만 배포 (zipfit-backend-deploy.timer가 2분마다 실행)
+#       bash deploy/deploy.sh --auto             새 이미지가 올라왔거나 설정 값이 바뀌었을 때만 배포 (zipfit-backend-deploy.timer가 2분마다 실행)
+#
+# 설정·비밀값은 AWS Parameter Store(/zipfit/prod/)에 있다. 실행할 때마다 render-env.sh가 그 값으로 .env를 다시 만든다.
+# Parameter Store를 읽지 못하면 지금 .env로 그대로 진행한다.
 #
 # 전체를 main 함수로 감싼다: 실행 도중 git pull이 이 파일을 바꿔도 bash는 이미 다 읽은 내용으로 끝까지 돈다.
 set -euo pipefail
@@ -18,20 +21,30 @@ main() {
 			*) branch="$arg" ;;
 		esac
 	done
-	if [ ! -f .env ]; then
-		echo "deploy/.env가 없다. .env.example을 복사해서 채운다." >&2
-		exit 1
-	fi
-	# --auto는 마지막으로 배포한 브랜치를 따라간다.
-	branch="${branch:-$(grep -E '^APP_TAG=' .env | cut -d= -f2- || true)}"
-	branch="${branch:-main}"
-
 	# 타이머와 직접 실행이 겹치지 않게 한 번에 하나만 돈다.
 	exec 9>"$HOME/.zipfit-backend-deploy.lock"
 	if ! flock -n 9; then
 		echo "다른 백엔드 배포가 진행 중이라 건너뛴다."
 		exit 0
 	fi
+
+	# Parameter Store 값으로 .env를 다시 만든다. 값이 바뀌었으면 이미지가 같아도 다시 띄운다.
+	local env_changed=0 rendered
+	if rendered="$(bash render-env.sh)"; then
+		if [ "$rendered" = changed ]; then
+			env_changed=1
+			echo "==> Parameter Store 설정이 바뀌어 .env를 새로 만들었다"
+		fi
+	else
+		echo "Parameter Store를 읽지 못해 지금 .env로 진행한다." >&2
+	fi
+	if [ ! -f .env ]; then
+		echo "deploy/.env가 없다. Parameter Store(/zipfit/prod/)에 값을 넣고 다시 실행한다 (README '설정·비밀값')." >&2
+		exit 1
+	fi
+	# --auto는 마지막으로 배포한 브랜치를 따라간다.
+	branch="${branch:-$(grep -E '^APP_TAG=' .env | cut -d= -f2- || true)}"
+	branch="${branch:-main}"
 
 	setenv APP_TAG "$branch"
 	if [ "$auto" = 1 ]; then
@@ -40,8 +53,8 @@ main() {
 		local latest running
 		latest="$(docker image inspect -f '{{.Id}}' "$(image)")"
 		running="$(docker inspect -f '{{.Image}}' "$(docker compose ps -q app)" 2>/dev/null || true)"
-		[ "$latest" = "$running" ] && exit 0
-		echo "==> 새 이미지 $(revision)"
+		[ "$latest" = "$running" ] && [ "$env_changed" = 0 ] && exit 0
+		[ "$latest" != "$running" ] && echo "==> 새 이미지 $(revision)"
 	fi
 
 	echo "==> $branch 최신 코드 받기 (compose·Caddyfile 등 배포 설정)"
