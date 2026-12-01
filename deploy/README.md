@@ -67,16 +67,21 @@ aws rds create-db-snapshot --db-instance-identifier zipfit-db --db-snapshot-iden
 팀원이 브라우저에서 운영 DB를 보고 고칠 수 있는 Adminer 화면이다. RDS는 공개 주소가 없으므로 서버의 `adminer` 컨테이너를 거친다.
 
 1. 접속하면 **팀 공용 아이디·비밀번호**를 묻는다 (Caddy, `deploy/.env`의 `DB_ADMIN_USER`·`DB_ADMIN_PASSWORD_HASH`).
-2. Adminer 로그인: 시스템 `PostgreSQL`, 서버는 미리 채워짐(`DB_HOST`), 사용자 `zipfit_team`, 데이터베이스 `zipfit`.
-3. `zipfit_team`은 데이터 **조회·추가·수정·삭제만** 된다. 테이블 삭제·비우기(TRUNCATE)·구조 변경은 막혀 있다. 잘못 고쳤으면 매일 덤프에서 되살린다.
+2. 통과하면 Adminer 로그인 없이 바로 `zipfit` DB의 테이블 목록이 나온다. 팀 DB 계정 `zipfit_team`으로 자동 로그인된다 (`adminer/zipfit-team.php`).
+3. 왼쪽 목록에서 테이블 이름을 누르면 데이터가 바로 열린다. 행의 `편집`으로 고치고, `항목 만들기`로 추가한다. 위쪽 검색 칸으로 테이블 이름을 찾는다.
+4. `zipfit_team`은 데이터 **조회·추가·수정·삭제만** 된다. 테이블 삭제·비우기(TRUNCATE)·구조 변경은 막혀 있다. 잘못 고쳤으면 매일 덤프에서 되살린다.
 
-두 비밀번호는 서버의 `~/.zipfit-db-admin`(본인만 읽기)에 있다. 바꿀 때:
+화면 설정은 `docker-compose.yml`의 `adminer`에 있다: 테마(`ADMINER_DESIGN`), 내장 플러그인(`ADMINER_PLUGINS`: 테이블 검색, 외래 키를 번호 대신 이름으로 보여 주고 고를 때 목록 제공), `adminer/`의 플러그인 파일(자동 로그인, 테이블 이름을 누르면 데이터 열기).
+
+두 비밀번호는 서버의 `~/.zipfit-db-admin`(본인만 읽기)에 있다. 자동 로그인도 이 파일의 `TEAM_DB_USER`·`TEAM_DB_PASSWORD`를 읽으므로(`env_file`) 파일을 지우면 compose가 시작하지 않는다. 바꿀 때:
 
 ```bash
 # 공용 비밀번호: 해시를 만들어 .env의 DB_ADMIN_PASSWORD_HASH에 넣고 caddy를 다시 띄운다
 docker run --rm caddy:2 caddy hash-password --plaintext '<새 비밀번호>' | tr -d '\n' | base64 -w0
 cd ~/Backend/deploy && docker compose up -d caddy
 # DB 계정 비밀번호: 관리자로 접속해 ALTER ROLE zipfit_team PASSWORD '<새 비밀번호>';
+#   그다음 ~/.zipfit-db-admin의 TEAM_DB_PASSWORD도 바꾸고 adminer를 다시 띄운다
+cd ~/Backend/deploy && docker compose up -d --force-recreate adminer
 ```
 
 `zipfit_team` 권한 (앱이 새로 만드는 테이블에도 자동 적용):
