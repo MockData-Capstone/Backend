@@ -59,8 +59,18 @@ services:
   adminer:
     image: adminer:6.3.1-standalone
     restart: unless-stopped
+    # 팀 DB 계정(TEAM_DB_USER·TEAM_DB_PASSWORD). 이 값으로 Adminer 로그인 폼 없이 바로 들어간다 (adminer/zipfit-team.php).
+    # 서버 홈의 ~/.zipfit-db-admin (README "DB 관리 화면"). 파일이 없으면 compose가 시작하지 않는다.
+    env_file: ../../.zipfit-db-admin
     environment:
       ADMINER_DEFAULT_SERVER: ${DB_HOST:-}
+      # 깔끔한 밝은 테마
+      ADMINER_DESIGN: pepa-linha
+      # 테이블 이름 검색, 외래 키를 번호 대신 이름으로 표시·선택
+      ADMINER_PLUGINS: tables-filter select-foreign edit-foreign
+    volumes:
+      - ./adminer/zipfit-team.php:/var/www/html/plugins-enabled/900-zipfit-team.php:ro
+      - ./adminer/menu-links.php:/var/www/html/plugins-enabled/901-menu-links.php:ro
     mem_limit: 128m
 
   # TURN (WebRTC 중계). 이동통신망처럼 P2P가 막히는 환경에서 영상을 중계한다.

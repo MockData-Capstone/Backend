@@ -123,12 +123,18 @@ public class RecommendationService {
 	}
 
 	AnalysisResponse toResponse(Analysis analysis) {
+		ExtractedConditions previous = analysis.getId() == null ? null : analysisRepository
+			.findFirstByWorkspaceIdAndStatusAndIdLessThanOrderByIdDesc(analysis.getWorkspace().getId(),
+				AnalysisStatus.COMPLETED, analysis.getId())
+			.map(before -> readConditions(before.getConditionsJson()))
+			.orElse(null);
 		return new AnalysisResponse(
 			analysis.getId(),
 			analysis.getStatus(),
 			analysis.getFailure(),
 			analysis.getFailure() == null ? null : analysis.getFailure().getMessage(),
 			readConditions(analysis.getConditionsJson()),
+			previous,
 			analysis.getRequestedAt(),
 			analysis.getCompletedAt()
 		);
