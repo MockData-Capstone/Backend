@@ -82,6 +82,22 @@ class RecommendationIntegrationTest extends AuthTestSupport {
 	}
 
 	@Test
+	@DisplayName("다시 분석하면 바로 전에 완료된 분석의 추출 조건을 함께 준다")
+	void previousConditions() throws Exception {
+		Fixture f = workspaceWithConversation("홍대 원룸 월세 50만");
+		mockMvc.perform(bearer(post(f.path()), f.token())).andExpect(status().isAccepted());
+		awaitFinished(f);
+		mockMvc.perform(bearer(get(f.path()), f.token()))
+			.andExpect(jsonPath("$.analysis.previousConditions").value((Object) null));
+
+		mockMvc.perform(bearer(post(f.path()), f.token())).andExpect(status().isAccepted());
+		awaitFinished(f);
+		mockMvc.perform(bearer(get(f.path()), f.token()))
+			.andExpect(jsonPath("$.analysis.conditions.monthlyRentMax").value(50))
+			.andExpect(jsonPath("$.analysis.previousConditions.monthlyRentMax").value(50));
+	}
+
+	@Test
 	@DisplayName("분석 중이면 새로 시작할 수 없고, 재분석 중에도 이전 추천을 계속 보여준다")
 	void blocksWhileInProgress() throws Exception {
 		Fixture f = workspaceWithConversation("홍대 원룸 월세 50만");

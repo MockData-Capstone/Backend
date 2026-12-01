@@ -15,6 +15,9 @@ public interface AnalysisRepository extends JpaRepository<Analysis, Long> {
 
 	Optional<Analysis> findFirstByWorkspaceIdAndStatusOrderByIdDesc(Long workspaceId, AnalysisStatus status);
 
+	Optional<Analysis> findFirstByWorkspaceIdAndStatusAndIdLessThanOrderByIdDesc(Long workspaceId, AnalysisStatus status,
+		Long id);
+
 	boolean existsByWorkspaceIdAndStatus(Long workspaceId, AnalysisStatus status);
 
 	List<Analysis> findAllByStatusAndRequestedAtBefore(AnalysisStatus status, Instant before);
