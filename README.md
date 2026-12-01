@@ -239,7 +239,7 @@ java -jar build/libs/*.jar
 | `AI_READ_TIMEOUT` | AI 서버 응답 대기 | `30s` (기본값) | ⬜ |
 | `VWORLD_API_KEY` | 브이월드 인증키 (일조 추정용 GIS건물통합정보). 없으면 일조는 "정보 없음" | - | ⬜ (LOC-04) |
 | `VWORLD_DOMAIN` | 그 인증키에 등록한 서비스 URL. 로컬에서도 같은 값을 보낸다 | `zipfit.duckdns.org` | ⬜ (LOC-04) |
-| `DATA_GO_KR_SERVICE_KEY` | 공공데이터포털 인증키. 국토교통부 **연립다세대 전월세 실거래가 자료**(15126473)와 **오피스텔 전월세 실거래가 자료**(15126475)를 활용신청한 키(일반 인증키, Encoding·Decoding 어느 쪽이든 된다). 없으면 실거래가 없이 매물 사이트 링크만 준다 | - | ⬜ (REC-02) |
+| `DATA_GO_KR_SERVICE_KEY` | 공공데이터포털 인증키. 국토교통부 **연립다세대 전월세 실거래가 자료**(15126473), **오피스텔 전월세 실거래가 자료**(15126475), **단독/다가구 전월세 실거래가 자료**(15126472)를 활용신청한 키(일반 인증키, Encoding·Decoding 어느 쪽이든 된다). 없으면 실거래가 없이 매물 사이트 링크만 준다 | - | ⬜ (REC-02) |
 | `WEBRTC_STUN_URLS` | STUN 서버 (쉼표 구분) | `stun:stun.l.google.com:19302` (기본값) | ⬜ (TOUR) |
 | `WEBRTC_TURN_URLS` / `WEBRTC_TURN_SECRET` | TURN 서버 주소 / coturn `static-auth-secret`과 같은 값. 비우면 STUN만 준다 | - | ⬜ (TOUR, SIG) |
 | `WEBPUSH_VAPID_PUBLIC_KEY` | 웹 푸시 VAPID 공개키. 비우면 웹 푸시 미사용 | - | ⬜ (NOTI-04, P2) |

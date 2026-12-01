@@ -11,7 +11,8 @@ import java.util.List;
  * @param from      조회한 계약 기간 시작 (yyyy-MM)
  * @param to        조회한 계약 기간 끝 (yyyy-MM)
  * @param links     범위 중심으로 연 매물 사이트 지도 (조건 반영)
- * @param deals     범위 안 계약, 최근 계약 순
+ * @param deals     범위 안 연립다세대·오피스텔 계약, 최근 계약 순
+ * @param dongStats 범위가 걸친 법정동별 단독·다가구 계약 통계, 범위 중심 동부터
  */
 public record RentDealsResponse(
 	boolean available,
@@ -19,8 +20,41 @@ public record RentDealsResponse(
 	String from,
 	String to,
 	List<Link> links,
-	List<Deal> deals
+	List<Deal> deals,
+	List<DongStat> dongStats
 ) {
+
+	/**
+	 * 법정동 하나의 단독·다가구 전월세 통계. 지번이 공개되지 않아 계약을 지도에 찍을 수 없어 동 단위로 모은다.
+	 *
+	 * @param dong          법정동
+	 * @param latitude      동 중심 위도 (찾지 못하면 null)
+	 * @param longitude     동 중심 경도 (찾지 못하면 null)
+	 * @param count         계약 수 (전세 포함)
+	 * @param jeonseCount   전세 계약 수 (월세 0)
+	 * @param matchingCount 그룹 조건(보증금·월세·면적) 범위 안 계약 수
+	 * @param monthly       월세 계약 전체
+	 * @param oneRoom       월세 계약 중 원룸 크기 (계약면적 33㎡ 이하)
+	 */
+	public record DongStat(
+		String dong,
+		Double latitude,
+		Double longitude,
+		int count,
+		int jeonseCount,
+		int matchingCount,
+		Prices monthly,
+		Prices oneRoom
+	) {
+	}
+
+	/**
+	 * @param count             계약 수
+	 * @param medianDeposit     보증금 중간값 (만원). 계약이 없으면 null
+	 * @param medianMonthlyRent 월세 중간값 (만원). 계약이 없으면 null
+	 */
+	public record Prices(int count, Integer medianDeposit, Integer medianMonthlyRent) {
+	}
 
 	/**
 	 * @param type             건물 유형 (연립다세대, 오피스텔)
