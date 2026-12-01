@@ -66,11 +66,13 @@ services:
       ADMINER_DEFAULT_SERVER: ${DB_HOST:-}
       # 깔끔한 밝은 테마
       ADMINER_DESIGN: pepa-linha
-      # 테이블 이름 검색, 외래 키를 번호 대신 이름으로 표시·선택
-      ADMINER_PLUGINS: tables-filter select-foreign edit-foreign
+      # 외래 키를 번호 대신 이름으로 표시·선택, 저장 안 한 수정이 있으면 나가기 전에 확인, JSON 내보내기, 긴 글자는 큰 입력 칸
+      ADMINER_PLUGINS: select-foreign edit-foreign before-unload dump-json edit-textarea
     volumes:
+      # 자동 로그인 · zipfit DB만 표시
       - ./adminer/zipfit-team.php:/var/www/html/plugins-enabled/900-zipfit-team.php:ro
-      - ./adminer/menu-links.php:/var/www/html/plugins-enabled/901-menu-links.php:ro
+      # 왼쪽 DB > 테이블 > 컬럼 트리와 검색, 데이터 화면 편집 안내 · 더블클릭 수정
+      - ./adminer/zipfit-tree.php:/var/www/html/plugins-enabled/901-zipfit-tree.php:ro
     mem_limit: 128m
 
   # TURN (WebRTC 중계). 이동통신망처럼 P2P가 막히는 환경에서 영상을 중계한다.
