@@ -13,6 +13,7 @@ import com.mockdata.zipfit.common.exception.ErrorCode;
 import com.mockdata.zipfit.condition.dto.ConditionResponse;
 import com.mockdata.zipfit.condition.dto.SuggestionResponse;
 import com.mockdata.zipfit.condition.entity.AcceptedSuggestion;
+import com.mockdata.zipfit.condition.entity.HouseCondition;
 import com.mockdata.zipfit.condition.entity.SuggestionType;
 import com.mockdata.zipfit.condition.repository.AcceptedSuggestionRepository;
 import com.mockdata.zipfit.condition.repository.HouseConditionRepository;
@@ -35,7 +36,7 @@ import org.springframework.transaction.annotation.Transactional;
  * REC-03 조건 제안. 대화에 없던 조건 중 후보 선택에 영향을 주는 것을 근거와 함께 제안한다.
  * <ul>
  *   <li>근거는 입지 분석이 끝난 후보지의 경사도·진입성이다. 근거가 없으면 제안하지 않는다.</li>
- *   <li>대화에서 이미 나온 조건은 다시 제안하지 않는다.</li>
+ *   <li>대화에서 이미 나온 조건, 그룹 조건(확정 조건)에 이미 켠 조건은 다시 제안하지 않는다.</li>
  *   <li>요청할 때 최신 후보지로 만들므로, 입지 분석이 새로 끝난 후보지가 생기면 제안도 바뀐다.</li>
  *   <li>멤버가 받아들일 때만 조건 확정 초기값에 넣는다. 이미 확정했으면 확정 조건에도 반영한다.</li>
  * </ul>
@@ -96,10 +97,14 @@ public class ConditionSuggestionService {
 			return List.of();
 		}
 		Set<SuggestionType> accepted = acceptedTypes(workspaceId);
+		// 분석은 대화만 읽어서, 상단 칩으로 켠 조건을 모른다. 다시 분석해도 이미 켠 조건을 또 제안하지 않게 한다.
+		Optional<HouseCondition> group = conditionRepository.findByWorkspaceId(workspaceId);
+		boolean groupAvoidsSlope = group.map(c -> Boolean.TRUE.equals(c.getAvoidSlope())).orElse(false);
+		boolean groupNeedsVehicle = group.map(c -> Boolean.TRUE.equals(c.getNeedVehicleAccess())).orElse(false);
 		List<Candidate> candidates = candidateService.findAllInWorkspace(workspaceId);
 		List<SuggestionResponse> suggestions = new ArrayList<>();
 
-		if (conditions.get().avoidSlope() == null) {
+		if (conditions.get().avoidSlope() == null && !groupAvoidsSlope) {
 			List<SuggestionResponse.Evidence> steep = candidates.stream()
 				.filter(c -> c.getLocation() != null && c.getLocation().getSlopeGrade() == SlopeGrade.STEEP)
 				.map(c -> new SuggestionResponse.Evidence(c.getId(), c.getName(), slopeDetail(c.getLocation())))
@@ -111,7 +116,7 @@ public class ConditionSuggestionService {
 					steep, accepted.contains(SuggestionType.SLOPE)));
 			}
 		}
-		if (conditions.get().needVehicleAccess() == null) {
+		if (conditions.get().needVehicleAccess() == null && !groupNeedsVehicle) {
 			List<SuggestionResponse.Evidence> blocked = candidates.stream()
 				.filter(c -> c.getLocation() != null && (c.getLocation().getVehicleAccess() == VehicleAccess.IMPOSSIBLE
 					|| c.getLocation().getVehicleAccess() == VehicleAccess.LIMITED))
