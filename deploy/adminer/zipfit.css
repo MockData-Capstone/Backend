@@ -1,0 +1,131 @@
+/* zipfit DB 관리 화면 테마. docker-compose.yml이 adminer 컨테이너의 /var/www/html/adminer.css 로 넣는다.
+ * Adminer 기본 스타일(default.css) 위에 덮어쓴다. 트리·편집 안내 스타일은 zipfit-tree.php에 있다. */
+
+html {
+	--bg: #f6f7f4;
+	--fg: #1f2a24;
+	--dim: #eef2ef;
+	--lit: #e3efe7;
+	--green: #1d4d37;
+	--accent: #2e8b5f;
+	--line: #dfe5e1;
+	--muted: #6b746e;
+	--card: #fff;
+	--side: 300px;
+}
+
+body {
+	font: 15px/1.55 "Pretendard", "Apple SD Gothic Neo", "Malgun Gothic", "Noto Sans KR", system-ui, sans-serif;
+	color: var(--fg);
+	background: var(--bg);
+}
+
+a, a:visited, button.link { color: var(--accent); }
+a:link:hover, a:visited:hover, button.link:hover { color: var(--green); text-decoration: underline; }
+
+/* ---------- 왼쪽 메뉴 ---------- */
+@media not all and (max-width: 800px) {
+	#menu {
+		position: fixed; top: 0; left: 0; bottom: 0; width: var(--side); margin: 0;
+		overflow-y: auto; background: #fff; border-right: 1px solid var(--line);
+		box-sizing: border-box; padding: 0 0 2em;
+	}
+	#content { margin: 0 0 0 calc(var(--side) + 36px); padding: 72px 36px 40px 0; }
+	#breadcrumb { left: var(--side); margin: 0; }
+}
+#menu h1 {
+	background: none; border: 0; padding: 22px 20px 6px; font-size: 22px; font-weight: 800; color: var(--green);
+}
+#menu h1 a#h1 { color: var(--green); font-style: normal; }
+#menu h1 .version, #version, #donation, #lang, .logout #donation { display: none; }
+#menu p, #menu #dbs { border: 0; padding: 8px 20px; margin: 0; }
+#dbs select { width: 100%; margin: 3px 0; }
+#menu p.links { display: flex; flex-wrap: wrap; gap: 6px; padding: 6px 20px 14px; border-bottom: 1px solid var(--line); }
+#menu p.links a {
+	margin: 0; padding: 5px 11px; border: 1px solid var(--line); border-radius: 999px; font-size: 13px; color: var(--fg); background: var(--bg);
+}
+#menu p.links a:hover { border-color: var(--accent); color: var(--accent); text-decoration: none; }
+#menu p.links a.active { background: var(--green); border-color: var(--green); color: #fff; font-weight: 600; }
+
+/* ---------- 위쪽 경로 · 로그아웃 ---------- */
+#breadcrumb {
+	position: fixed; top: 0; right: 0; height: 52px; line-height: 52px; padding: 0 28px; z-index: 3;
+	background: rgba(255, 255, 255, .92); backdrop-filter: blur(6px); border-bottom: 1px solid var(--line); color: var(--muted); font-size: 13px;
+}
+#breadcrumb a { color: var(--muted); }
+#breadcrumb a:hover { color: var(--accent); }
+.logout { position: fixed; top: 9px; right: 22px; z-index: 4; margin: 0; background: none; box-shadow: none; display: flex; align-items: center; gap: 10px; font-size: 13px; color: var(--muted); }
+.logout input[type="submit"] { padding: 6px 14px; background: #fff; color: var(--fg); border: 1px solid var(--line); }
+.logout input[type="submit"]:hover { border-color: #c2453b; color: #c2453b; background: #fff; }
+#jump.fixed { top: 8px; }
+#jump input[type="search"] { border: 1px solid var(--line); border-radius: 999px; padding: 6px 12px; width: 14em; background: #fff; }
+
+/* ---------- 제목 · 탭 ---------- */
+h2 {
+	margin: 0 0 18px; padding: 0; border: 0; background: none; font-size: 28px; font-weight: 800; color: var(--green);
+}
+h3 { font-size: 18px; font-weight: 700; color: var(--green); margin: 1.6em 0 .6em; }
+#content p.links { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 16px; }
+#content p.links a {
+	margin: 0; padding: 7px 14px; border: 1px solid var(--line); border-radius: 8px; background: #fff; color: var(--fg); font-size: 14px;
+}
+#content p.links a:hover { border-color: var(--accent); color: var(--accent); text-decoration: none; }
+#content p.links a.active { background: var(--green); border-color: var(--green); color: #fff; font-weight: 600; }
+
+/* ---------- 입력 · 버튼 ---------- */
+input, select, textarea { font: inherit; font-size: 14px; }
+input[type="text"], input[type="search"], input[type="number"], input[type="password"], input:not([type]), select, textarea {
+	border: 1px solid #cfd8d2; border-radius: 7px; padding: 6px 9px; background: #fff; color: var(--fg);
+}
+input:focus, select:focus, textarea:focus { outline: 2px solid rgba(46, 139, 95, .25); border-color: var(--accent); }
+input[type="submit"], button:not(.link):not(.icon) {
+	cursor: pointer; padding: 7px 16px; border: 1px solid var(--accent); border-radius: 7px; background: var(--accent); color: #fff; font-weight: 600;
+}
+input[type="submit"]:hover, button:not(.link):not(.icon):hover { background: var(--green); border-color: var(--green); }
+input[type="submit"]:disabled { background: #c9d0cb; border-color: #c9d0cb; color: #fff; cursor: default; }
+input.default { box-shadow: none; }
+input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); }
+
+/* 검색·정렬·실행 같은 옵션 상자 */
+fieldset {
+	margin: 0 10px 10px 0; padding: 10px 14px 12px; border: 1px solid var(--line); border-radius: 10px; background: #fff;
+}
+fieldset legend, fieldset legend a { font-weight: 700; color: var(--green); padding: 0 4px; font-size: 14px; }
+
+/* ---------- 표 ---------- */
+table {
+	margin: 12px 0 0; font-size: 14px; background: #fff; border: 1px solid var(--line); border-radius: 10px; overflow: hidden;
+}
+td, th, table, .column { border-color: var(--line); }
+td, th { padding: 7px 10px; border-width: 0 0 1px 0; }
+td:first-child, th:first-child { border-inline-start-width: 0; }
+table > :first-child > :first-child > td, table > :first-child > :first-child > th { border-top-width: 0; }
+thead th, thead td { background: var(--dim); color: var(--green); font-weight: 700; text-align: left; padding: 9px 10px; }
+thead th a, thead th a:visited { color: var(--green); }
+th { background: #fafbfa; font-weight: 600; }
+tbody tr:hover td, tbody tr:hover th { background: #f1f7f3; }
+.js .checkable .checked td, .js .checkable .checked th { background: var(--lit); }
+.odds tbody tr:nth-child(2n) { background: #fbfcfb; }
+td.hover, tr:hover td.hover { background: #fff; }
+.column { background: var(--lit); border-radius: 0 8px 8px 0; }
+.char { color: #1f6f4a; }
+.date { color: #6a4c93; }
+.number, .function, .datetime { font-variant-numeric: tabular-nums; }
+td i { color: #9aa39d; } /* NULL */
+
+/* ---------- 알림 ---------- */
+.message, .error { border-radius: 10px; padding: 10px 14px; margin: 14px 0 0; }
+.message { background: #e9f6ee; color: #1d5a3c; border: 1px solid #cbe8d6; }
+.error { background: #fdecea; color: #a5332b; border: 1px solid #f5c9c4; }
+code { background: var(--dim); border-radius: 4px; padding: 1px 5px; }
+pre.jush, .sqlarea { border: 1px solid var(--line); border-radius: 8px; padding: 10px; background: #fff; }
+
+/* ---------- 아래 고정 버튼 줄 ---------- */
+.footer { box-shadow: 0 -8px 16px -6px rgba(31, 42, 36, .08); margin-inline-end: 0; }
+.footer > div { background: var(--bg); padding: 10px 0 6px; }
+
+/* ---------- 작은 화면 ---------- */
+@media all and (max-width: 800px) {
+	#menu { background: #fff; border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 12px 30px rgba(31, 42, 36, .18); }
+	#content { padding-top: 64px; }
+}
