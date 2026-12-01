@@ -22,7 +22,8 @@ import org.xml.sax.InputSource;
 
 /**
  * 공공데이터포털 국토교통부 전월세 실거래가 API (XML).
- * https://www.data.go.kr/data/15126473/openapi.do (연립다세대), https://www.data.go.kr/data/15126475/openapi.do (오피스텔)
+ * https://www.data.go.kr/data/15126473/openapi.do (연립다세대), https://www.data.go.kr/data/15126475/openapi.do (오피스텔),
+ * https://www.data.go.kr/data/15126472/openapi.do (단독/다가구)
  */
 public class MolitRentDealSource implements RentDealSource {
 
@@ -111,7 +112,7 @@ public class MolitRentDealSource implements RentDealSource {
 				continue;
 			}
 			records.add(new Record(type, trim(text(item, "umdNm")), trim(text(item, "jibun")),
-				trim(text(item, type.nameField())), deposit, rent, decimal(text(item, "excluUseAr")),
+				trim(text(item, type.nameField())), deposit, rent, decimal(text(item, type.areaField())),
 				integer(text(item, "floor")), integer(text(item, "buildYear")),
 				LocalDate.of(year, month, day == null ? 1 : day)));
 		}

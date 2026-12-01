@@ -17,10 +17,11 @@ public interface RentDealSource {
 	List<Record> fetch(HousingType type, String lawdCode, YearMonth month);
 
 	/**
-	 * 신고된 계약 한 건. 금액은 만원, 면적은 전용면적 ㎡.
+	 * 신고된 계약 한 건. 금액은 만원, 면적은 ㎡ (전용면적, 단독·다가구는 계약면적).
 	 *
 	 * @param dong  법정동 (예: 범어동)
-	 * @param jibun 지번 (예: 123-4). 동·호는 공개되지 않는다
+	 * @param jibun 지번 (예: 123-4). 동·호는 공개되지 않는다. 단독·다가구는 null
+	 * @param name  건물 이름. 단독·다가구는 주택유형(단독, 다가구)
 	 */
 	record Record(
 		HousingType type,

@@ -39,6 +39,20 @@ class MolitRentDealSourceTest {
 	}
 
 	@Test
+	@DisplayName("단독·다가구는 지번 없이 주택유형과 계약면적(totalFloorAr)을 읽는다")
+	void parseDetached() {
+		MolitRentDealSource.Page page = MolitRentDealSource.parse("""
+			<response><header><resultCode>000</resultCode><resultMsg>OK</resultMsg></header>
+			<body><items><item><buildYear>2011</buildYear><dealDay>30</dealDay><dealMonth>10</dealMonth>
+			<dealYear>2026</dealYear><deposit>200</deposit><houseType>다가구</houseType><monthlyRent>30</monthlyRent>
+			<sggCd>27290</sggCd><totalFloorAr>23</totalFloorAr><umdNm>신당동</umdNm></item></items>
+			<totalCount>1</totalCount></body></response>""", HousingType.DETACHED);
+
+		assertThat(page.records()).containsExactly(new Record(HousingType.DETACHED, "신당동", null, "다가구", 200, 30,
+			23.0, null, 2011, LocalDate.of(2026, 10, 30)));
+	}
+
+	@Test
 	@DisplayName("키 오류 등 결과 코드가 정상이 아니면 예외")
 	void errors() {
 		assertThatThrownBy(() -> MolitRentDealSource.parse("""
