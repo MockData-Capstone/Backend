@@ -58,7 +58,8 @@ a:link:hover, a:visited:hover, button.link:hover { color: var(--green); text-dec
 .logout input[type="submit"] { padding: 6px 14px; background: #fff; color: var(--fg); border: 1px solid var(--line); }
 .logout input[type="submit"]:hover { border-color: #c2453b; color: #c2453b; background: #fff; }
 #jump.fixed { top: 8px; }
-#jump input[type="search"] { border: 1px solid var(--line); border-radius: 999px; padding: 6px 12px; width: 14em; background: #fff; }
+#jump { line-height: normal; display: inline-block; margin-right: 14px; vertical-align: middle; }
+#jump input[type="search"] { height: 32px; line-height: normal; border: 1px solid var(--line); border-radius: 999px; padding: 4px 14px; width: 13em; background: var(--bg); font-size: 13px; }
 
 /* ---------- 제목 · 탭 ---------- */
 h2 {
@@ -91,6 +92,15 @@ fieldset {
 	margin: 0 10px 10px 0; padding: 10px 14px 12px; border: 1px solid var(--line); border-radius: 10px; background: #fff;
 }
 fieldset legend, fieldset legend a { font-weight: 700; color: var(--green); padding: 0 4px; font-size: 14px; }
+/* 접혀 있는 옵션(선택·검색·정렬)은 빈 상자 대신 누를 수 있는 버튼처럼 보이게 */
+fieldset:has(> div.hidden) { border: 0; background: none; padding: 0; margin-top: 4px; }
+fieldset:has(> div.hidden) legend { padding: 0; }
+fieldset:has(> div.hidden) legend a { display: inline-block; padding: 6px 14px; border: 1px solid var(--line); border-radius: 8px; background: #fff; font-weight: 600; }
+fieldset:has(> div.hidden) legend a:hover { border-color: var(--accent); text-decoration: none; }
+fieldset:has(> div.hidden) legend a::after { content: " ▾"; color: var(--muted); font-size: 11px; }
+/* 지우기 버튼은 저장과 헷갈리지 않게 빨간색 */
+input[type="submit"][name="delete"], input[type="submit"][name="drop"] { background: #c2453b; border-color: #c2453b; }
+input[type="submit"][name="delete"]:hover { background: #a5332b; border-color: #a5332b; }
 
 /* ---------- 표 ---------- */
 table {

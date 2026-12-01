@@ -25,6 +25,15 @@ class ZipfitTree extends Adminer\Plugin {
 			foreach (array('nn', 'pk') as $key) {
 				$row[$key] = in_array($row[$key], array('t', true, 1, '1'), true);
 			}
+			// 트리 폭에 맞게 긴 타입 이름을 줄인다
+			$row['type'] = strtr($row['type'], array(
+				'timestamp(6) with time zone' => 'timestamptz',
+				'timestamp(6) without time zone' => 'timestamp',
+				'timestamp with time zone' => 'timestamptz',
+				'timestamp without time zone' => 'timestamp',
+				'character varying' => 'varchar',
+				'double precision' => 'double',
+			));
 			$return[$row['t']][] = $row;
 		}
 		return $return;
@@ -109,7 +118,7 @@ JS
 #zt .zt-struct { font-size: 12px; color: #8b948e; margin-left: .4em; visibility: hidden; }
 #zt summary:hover .zt-struct { visibility: visible; }
 #zt ul.zt-cols { list-style: none; margin: 2px 0 8px 14px; padding: 0 0 0 10px; border-left: 1px dashed #d5ddd8; font-size: 13px; }
-#zt ul.zt-cols li { padding: 2px 0; }
+#zt ul.zt-cols li { padding: 2px 0; white-space: normal; }
 #zt ul.zt-cols li.zt-hit > a { background: #fff1a8; border-radius: 3px; }
 #zt .zt-type { color: #8b948e; font-size: 12px; margin-left: 2px; }
 #zt b.zt-pk, #zt b.zt-fk, #zt b.zt-nn { font-size: 72%; font-weight: bold; padding: 0 .35em; margin-left: .3em; border-radius: 3px; }
