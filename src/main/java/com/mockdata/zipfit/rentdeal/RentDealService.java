@@ -32,7 +32,8 @@ import org.springframework.stereotype.Service;
  * <ol>
  *   <li>원 중심과 둘레 8곳의 법정동을 구한다 (원이 동·구 경계를 넘을 수 있다).</li>
  *   <li>그 시군구들의 최근 몇 달 실거래가를 유형별로 받고, 그 법정동 계약만 남긴다.</li>
- *   <li>지번 주소를 좌표로 바꿔 원 안에 있는 계약만 돌려준다.</li>
+ *   <li>연립다세대·오피스텔은 지번 주소를 좌표로 바꿔 원 안에 있는 계약만 돌려준다.</li>
+ *   <li>단독·다가구는 지번이 없어 법정동별 통계(건수, 보증금·월세 중간값)로 돌려준다.</li>
  * </ol>
  * 실거래가와 주소 좌표는 메모리에 담아 두고 다시 묻지 않는다 (공공데이터 하루 호출 수가 정해져 있다).
  */
@@ -43,6 +44,8 @@ public class RentDealService {
 	static final int MIN_RADIUS = 100;
 	static final int MAX_RADIUS = 1500;
 	private static final int MAX_DEALS = 300;
+	/** 원룸으로 볼 계약면적 상한 (㎡). 단독·다가구 통계의 원룸 줄에 쓴다 */
+	static final double ONE_ROOM_MAX_AREA = 33.0;
 	private static final ZoneId KST = ZoneId.of("Asia/Seoul");
 
 	private final RentDealSource source;
@@ -88,16 +91,26 @@ public class RentDealService {
 		YearMonth from = to.minusMonths(months - 1L);
 		List<RentDealsResponse.Link> areaLinks = links(latitude, longitude, filter);
 		if (!source.available() || !locator.available()) {
-			return new RentDealsResponse(false, false, from.toString(), to.toString(), areaLinks, List.of());
+			return new RentDealsResponse(false, false, from.toString(), to.toString(), areaLinks, List.of(), List.of());
 		}
 
 		AtomicBoolean partial = new AtomicBoolean(false);
 		Set<Region> regions = regionsAround(latitude, longitude, radius, partial);
 		List<Located> located = new ArrayList<>();
 		Map<String, Future<Optional<double[]>>> points = new LinkedHashMap<>();
+		Map<Region, List<Record>> detached = new LinkedHashMap<>();
 		for (Region region : regions) {
+			detached.put(region, new ArrayList<>());
+			points.computeIfAbsent(dongAddress(region), a -> pool.submit(() -> locate(a, partial)));
 			for (Record r : records(region.lawdCode(), from, to, partial)) {
-				if (r.jibun() == null || !region.dong().equals(r.dong())) {
+				if (!region.dong().equals(r.dong())) {
+					continue;
+				}
+				if (!r.type().mappable()) {
+					detached.get(region).add(r);
+					continue;
+				}
+				if (r.jibun() == null) {
 					continue;
 				}
 				String address = region.sigungu() + " " + r.dong() + " " + r.jibun();
@@ -123,11 +136,47 @@ public class RentDealService {
 				filter.matches(r.deposit(), r.monthlyRent(), r.area()), links(lat, lon, filter)));
 		}
 		deals.sort(Comparator.comparing(RentDealsResponse.Deal::contractDate).reversed());
+
+		List<RentDealsResponse.DongStat> dongStats = new ArrayList<>();
+		detached.forEach((region, records) ->
+			dongStats.add(dongStat(region, records, get(points.get(dongAddress(region)), partial), filter)));
 		return new RentDealsResponse(true, partial.get(), from.toString(), to.toString(), areaLinks,
-			deals.size() > MAX_DEALS ? List.copyOf(deals.subList(0, MAX_DEALS)) : deals);
+			deals.size() > MAX_DEALS ? List.copyOf(deals.subList(0, MAX_DEALS)) : deals, dongStats);
 	}
 
 	private record Located(Record record, String address) {
+	}
+
+	private static String dongAddress(Region region) {
+		return region.sigungu() + " " + region.dong();
+	}
+
+	/** 단독·다가구 계약 → 동 통계. 보증금·월세 중간값은 월세 계약(월세 0 초과)만으로 낸다 */
+	private static RentDealsResponse.DongStat dongStat(Region region, List<Record> records, Optional<double[]> center,
+		ListingFilter filter) {
+		List<Record> monthly = records.stream().filter(r -> r.monthlyRent() > 0).toList();
+		List<Record> oneRoom = monthly.stream()
+			.filter(r -> r.area() != null && r.area() <= ONE_ROOM_MAX_AREA).toList();
+		int matching = (int) records.stream()
+			.filter(r -> filter.matches(r.deposit(), r.monthlyRent(), r.area())).count();
+		return new RentDealsResponse.DongStat(region.dong(), center.map(p -> p[0]).orElse(null),
+			center.map(p -> p[1]).orElse(null), records.size(), records.size() - monthly.size(), matching,
+			prices(monthly), prices(oneRoom));
+	}
+
+	private static RentDealsResponse.Prices prices(List<Record> records) {
+		return new RentDealsResponse.Prices(records.size(), median(records.stream().map(Record::deposit).toList()),
+			median(records.stream().map(Record::monthlyRent).toList()));
+	}
+
+	/** 중간값. 개수가 짝수면 가운데 두 값의 평균(반올림) */
+	static Integer median(List<Integer> values) {
+		if (values.isEmpty()) {
+			return null;
+		}
+		List<Integer> sorted = values.stream().sorted().toList();
+		int n = sorted.size();
+		return n % 2 == 1 ? sorted.get(n / 2) : Math.round((sorted.get(n / 2 - 1) + sorted.get(n / 2)) / 2f);
 	}
 
 	/** 확정 조건이 있으면 그것, 없으면 최근 분석 초안 */

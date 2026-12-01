@@ -70,7 +70,52 @@ class RentDealIntegrationTest extends ScenarioTestSupport {
 			.andExpect(jsonPath("$.deals[?(@.name == '가까운빌라')].address").value(contains("성수동2가 10-1")))
 			.andExpect(jsonPath("$.deals[?(@.name == '가까운빌라')].type").value(contains("연립다세대")))
 			.andExpect(jsonPath("$.deals[?(@.name == '가까운빌라')].links[0].url").value(
-				contains(startsWith("https://fin.land.naver.com/map?center=127.056000-37.545500"))));
+				contains(startsWith("https://fin.land.naver.com/map?center=127.056000-37.545500"))))
+			.andExpect(jsonPath("$.dongStats", hasSize(1)))
+			.andExpect(jsonPath("$.dongStats[0].dong").value("성수동2가"))
+			.andExpect(jsonPath("$.dongStats[0].count").value(0));
+	}
+
+	private static Record detached(String dong, int deposit, int rent, double area) {
+		return new Record(HousingType.DETACHED, dong, null, "다가구", deposit, rent, area, null, 2010,
+			LocalDate.of(2026, 10, 1));
+	}
+
+	@Test
+	@DisplayName("단독·다가구는 지도에 찍지 않고 법정동별 건수·중간값·조건에 맞는 수로 묶는다")
+	void dongStats() throws Exception {
+		Scenario s = analyzedWorkspace(); // 분석 초안: 월세 60 이하
+		given(source.available()).willReturn(true);
+		given(locator.available()).willReturn(true);
+		// 법정동·실거래가는 서비스 메모리에 캐시되므로 다른 테스트와 겹치지 않는 좌표와 시군구를 쓴다
+		double lat = 37.5430;
+		double lon = 127.0690;
+		given(locator.regionAt(anyDouble(), anyDouble()))
+			.willReturn(Optional.of(new Region("11215", "서울특별시 광진구", "화양동")));
+		given(source.fetch(HousingType.DETACHED, "11215", YearMonth.now(ZoneId.of("Asia/Seoul")))).willReturn(List.of(
+			detached("화양동", 300, 30, 20),
+			detached("화양동", 500, 40, 30),
+			detached("화양동", 1000, 70, 50),
+			detached("화양동", 20000, 0, 60),
+			detached("자양동", 300, 30, 20)));
+		given(locator.locate(anyString())).willReturn(Optional.empty());
+		given(locator.locate("서울특별시 광진구 화양동")).willReturn(Optional.of(new double[] {lat, lon}));
+
+		mockMvc.perform(bearer(get("/api/workspaces/%d/rent-deals".formatted(s.workspaceId()))
+				.param("latitude", String.valueOf(lat)).param("longitude", String.valueOf(lon)), s.guest()))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.deals", hasSize(0)))
+			.andExpect(jsonPath("$.dongStats", hasSize(1)))
+			.andExpect(jsonPath("$.dongStats[0].dong").value("화양동"))
+			.andExpect(jsonPath("$.dongStats[0].latitude").value(lat))
+			.andExpect(jsonPath("$.dongStats[0].count").value(4)) // 다른 동은 빠진다
+			.andExpect(jsonPath("$.dongStats[0].jeonseCount").value(1))
+			.andExpect(jsonPath("$.dongStats[0].matchingCount").value(3)) // 월세 70만 빠진다
+			.andExpect(jsonPath("$.dongStats[0].monthly.count").value(3))
+			.andExpect(jsonPath("$.dongStats[0].monthly.medianDeposit").value(500))
+			.andExpect(jsonPath("$.dongStats[0].monthly.medianMonthlyRent").value(40))
+			.andExpect(jsonPath("$.dongStats[0].oneRoom.count").value(2)) // 33㎡ 이하
+			.andExpect(jsonPath("$.dongStats[0].oneRoom.medianMonthlyRent").value(35));
 	}
 
 	@Test
@@ -84,6 +129,7 @@ class RentDealIntegrationTest extends ScenarioTestSupport {
 			.andExpect(status().isOk())
 			.andExpect(jsonPath("$.available").value(false))
 			.andExpect(jsonPath("$.deals", hasSize(0)))
+			.andExpect(jsonPath("$.dongStats", hasSize(0)))
 			.andExpect(jsonPath("$.links[*].site").value(contains("NAVER_LAND", "ZIGBANG")));
 
 		Long other = createWorkspace(s.host(), "다른방");

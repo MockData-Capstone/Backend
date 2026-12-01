@@ -68,10 +68,16 @@ aws rds create-db-snapshot --db-instance-identifier zipfit-db --db-snapshot-iden
 
 1. 접속하면 **팀 공용 아이디·비밀번호**를 묻는다 (Caddy, `deploy/.env`의 `DB_ADMIN_USER`·`DB_ADMIN_PASSWORD_HASH`).
 2. 통과하면 Adminer 로그인 없이 바로 `zipfit` DB의 테이블 목록이 나온다. 팀 DB 계정 `zipfit_team`으로 자동 로그인된다 (`adminer/zipfit-team.php`).
-3. 왼쪽 목록에서 테이블 이름을 누르면 데이터가 바로 열린다. 행의 `편집`으로 고치고, `항목 만들기`로 추가한다. 위쪽 검색 칸으로 테이블 이름을 찾는다.
+3. 왼쪽은 **DB > 테이블 > 컬럼 트리**다. 테이블을 펼치면 컬럼과 타입, `PK`·`FK`·`필수`(NOT NULL)가 보인다. 테이블 이름을 누르면 데이터, 컬럼 이름을 누르면 그 컬럼으로 정렬한 데이터가 열린다. 맨 위 검색 칸은 테이블과 컬럼 이름을 함께 찾는다.
+   - 값 **더블클릭**: 그 자리에서 바로 수정 (Adminer의 Ctrl+클릭)
+   - 여러 행: 왼쪽 체크 후 아래 `수정`·`삭제`·`복제`
+   - 추가: `항목 만들기`, CSV로 여러 행: 아래 `가져 오기`
+   - 내려받기: 아래 `내보내기` (CSV, JSON)
+   - 데이터 화면 위쪽에 이 안내가 나온다. 저장하지 않은 수정이 있으면 다른 화면으로 넘어가기 전에 확인을 묻는다.
 4. `zipfit_team`은 데이터 **조회·추가·수정·삭제만** 된다. 테이블 삭제·비우기(TRUNCATE)·구조 변경은 막혀 있다. 잘못 고쳤으면 매일 덤프에서 되살린다.
 
-화면 설정은 `docker-compose.yml`의 `adminer`에 있다: 테마(`ADMINER_DESIGN`), 내장 플러그인(`ADMINER_PLUGINS`: 테이블 검색, 외래 키를 번호 대신 이름으로 보여 주고 고를 때 목록 제공), `adminer/`의 플러그인 파일(자동 로그인, 테이블 이름을 누르면 데이터 열기).
+화면 설정은 `docker-compose.yml`의 `adminer`에 있다: 테마(`ADMINER_DESIGN`), 내장 플러그인(`ADMINER_PLUGINS`: 외래 키 이름 표시·선택, 나가기 전 확인, JSON 내보내기, 긴 글자 입력 칸), `adminer/`의 플러그인 파일(`zipfit-team.php` 자동 로그인, `zipfit-tree.php` 트리·검색·편집 안내).
+테이블 구조는 백엔드 코드가 관리한다(`ddl-auto=update`). 그래서 이 화면에서는 데이터만 고치고, 컬럼 추가 같은 구조 변경은 코드 PR로 한다.
 
 두 비밀번호는 서버의 `~/.zipfit-db-admin`(본인만 읽기)에 있다. 자동 로그인도 이 파일의 `TEAM_DB_USER`·`TEAM_DB_PASSWORD`를 읽으므로(`env_file`) 파일을 지우면 compose가 시작하지 않는다. 바꿀 때:
 
@@ -157,16 +163,33 @@ HTTPS 인증서는 Caddy가 주소마다 Let's Encrypt에서 자동으로 받는
 
 팀원이 접속하려면 계정 관리자에게 IAM Identity Center 사용자(또는 IAM 사용자)를 받아 1번부터 진행한다.
 
-## 4. 설정 파일 만들기 (서버에서)
+## 4. 설정·비밀값 (AWS Parameter Store)
+
+설정과 비밀값은 **AWS Systems Manager Parameter Store**에 `/zipfit/prod/<키>` 이름으로 둔다 (SecureString, AWS 관리형 키로 암호화, 표준 파라미터라 무료).
+키 목록과 뜻은 `.env.example`과 같다. 서버의 `deploy/.env`는 `render-env.sh`가 이 값으로 만드는 결과물이라 **직접 고치지 않는다**.
+
+- 서버의 IAM 역할 `zipfit-backend-role`이 인라인 정책 `zipfit-read-params`로 `/zipfit/prod/*`를 읽기만 한다. 서버에 AWS 키를 두지 않는다.
+- 자동 배포 타이머(2분마다)가 `.env`를 다시 만들고, 값이 바뀌었으면 백엔드를 다시 띄운다. 읽지 못하면 기존 `.env`로 계속 돈다.
+- `APP_TAG`, `TURN_PUBLIC_IP`, `TURN_PRIVATE_IP`는 `deploy.sh`가 직접 적는 값이라 Parameter Store에 넣지 않는다.
+- 값을 바꾼 기록은 Parameter Store 버전 기록과 CloudTrail에 남는다. 이전 값으로 되돌릴 수도 있다.
+
+값 바꾸기 (프로젝트에 접근할 수 있는 팀원 PC에서):
 
 ```bash
-cd ~/Backend
-cp deploy/.env.example deploy/.env
-chmod 600 deploy/.env
-openssl rand -hex 32      # TURN_SECRET에 넣을 값
-openssl rand -base64 48   # JWT_SECRET에 넣을 값
-openssl rand -base64 32   # RECORDING_ENCRYPTION_KEY에 넣을 값 (투어 녹화 암호화, 잃어버리면 녹화를 열 수 없다)
-nano deploy/.env          # 값 채우기 (저장: Ctrl+O, Enter / 나가기: Ctrl+X)
+aws ssm put-parameter --region ap-northeast-2 --type SecureString --overwrite \
+  --name /zipfit/prod/JWT_SECRET --value '<새 값>'
+# 2분 안에 서버가 반영한다. 바로 반영하려면 서버에서: bash ~/Backend/deploy/deploy.sh
+# 프론트 빌드에 들어가는 VITE_KAKAO_JS_KEY는 바꾼 뒤 서버에서 bash ~/Backend/deploy/deploy-frontend.sh
+```
+
+확인 (값은 출력하지 않는다): 서버에서 `bash ~/Backend/deploy/render-env.sh --check` → Parameter Store와 `.env`가 다른 키 이름만 보여 준다.
+
+새 서버를 만들 때: `setup.sh`가 AWS CLI를 설치한다. 키 만들기는 아래처럼 한다.
+
+```bash
+openssl rand -hex 32      # TURN_SECRET
+openssl rand -base64 48   # JWT_SECRET
+openssl rand -base64 32   # RECORDING_ENCRYPTION_KEY (투어 녹화 암호화, 잃어버리면 녹화를 열 수 없다)
 ```
 
 ## 5. 백엔드 배포 (자동 배포)

@@ -79,6 +79,18 @@ class ConditionSuggestionIntegrationTest extends ScenarioTestSupport {
 	}
 
 	@Test
+	@DisplayName("그룹 조건에 이미 켠 조건은 대화에 없어도 다시 제안하지 않는다")
+	void skipGroupConditions() throws Exception {
+		Scenario s = analyzedWorkspace();
+		addCandidates(s, 1);
+		mockMvc.perform(json(bearer(post("/api/workspaces/%d/condition".formatted(s.workspaceId())), s.host()),
+			"{\"monthlyRentMax\":60,\"avoidSlope\":true}"));
+
+		mockMvc.perform(bearer(get("/api/workspaces/%d/condition-suggestions".formatted(s.workspaceId())), s.guest()))
+			.andExpect(jsonPath("$.items.length()").value(0));
+	}
+
+	@Test
 	@DisplayName("대화에서 이미 나온 조건은 다시 제안하지 않는다")
 	void skipMentionedConditions() throws Exception {
 		Scenario s = analyzedWorkspace("성수 투룸 월세 60만, 오르막은 싫어");
