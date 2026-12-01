@@ -25,6 +25,15 @@ class ZipfitTree extends Adminer\Plugin {
 			foreach (array('nn', 'pk') as $key) {
 				$row[$key] = in_array($row[$key], array('t', true, 1, '1'), true);
 			}
+			// 트리 폭에 맞게 긴 타입 이름을 줄인다
+			$row['type'] = strtr($row['type'], array(
+				'timestamp(6) with time zone' => 'timestamptz',
+				'timestamp(6) without time zone' => 'timestamp',
+				'timestamp with time zone' => 'timestamptz',
+				'timestamp without time zone' => 'timestamp',
+				'character varying' => 'varchar',
+				'double precision' => 'double',
+			));
 			$return[$row['t']][] = $row;
 		}
 		return $return;
@@ -90,29 +99,33 @@ JS
 	function head($dark = null) {
 		?>
 <style<?php echo Adminer\nonce(); ?>>
-/* 왼쪽 메뉴 아래쪽을 트리가 채우고 혼자 스크롤한다 */
-#zt { position: absolute; top: 200px; bottom: 0; left: 15px; right: 15px; overflow-y: auto; padding-bottom: 2em; text-align: left; }
-#zt a { float: none; padding: 0; display: inline; background: none; }
-#zt-filter { width: 100%; box-sizing: border-box; padding: .45em .6em; margin-bottom: .6em; border: 1px solid #c9d3cc; border-radius: 6px; }
-.zt-db { font-weight: bold; margin: .2em 0 .4em; }
-.zt-db small { font-weight: normal; color: #777; }
-.zt-ico-db { display: inline-block; width: .8em; height: .9em; margin-right: .4em; border: 2px solid #3a6f55; border-radius: 50% / 22%; vertical-align: -1px; }
-#zt ul.zt-tables { list-style: none; margin: 0; padding: 0 0 0 .5em; border-left: 1px solid #dfe5e1; position: static; overflow: visible; }
+/* 트리는 왼쪽 메뉴 안에서 흐르고, 메뉴(zipfit.css)가 통째로 스크롤된다 */
+#zt { padding: 14px 20px 0; text-align: left; font-size: 14px; }
+#zt a { float: none; padding: 0; display: inline; background: none; color: #1f2a24; }
+#zt a:hover { color: #2e8b5f; text-decoration: none; }
+#zt-filter { width: 100%; box-sizing: border-box; padding: 8px 12px; margin-bottom: 12px; border: 1px solid #cfd8d2; border-radius: 8px; background: #f6f7f4; }
+#zt-filter:focus { background: #fff; }
+.zt-db { font-weight: 700; margin: 2px 0 8px; color: #1d4d37; }
+.zt-db small { font-weight: 400; color: #6b746e; margin-left: 4px; }
+.zt-ico-db { display: inline-block; width: .75em; height: .85em; margin-right: .45em; border: 2px solid #2e8b5f; border-radius: 50% / 22%; vertical-align: -1px; }
+#zt ul.zt-tables { list-style: none; margin: 0; padding: 0 0 0 6px; border-left: 1px solid #e3e8e4; }
 #zt ul.zt-tables > li { margin: 0; padding: 0; white-space: nowrap; }
-#zt summary { cursor: pointer; padding: .15em 0; }
-#zt summary::marker { color: #8aa596; }
-#zt .zt-table.active { font-weight: bold; }
-#zt .zt-struct { font-size: 80%; color: #999; margin-left: .3em; visibility: hidden; }
+#zt summary { cursor: pointer; padding: 4px 6px; border-radius: 6px; }
+#zt summary:hover { background: #f1f7f3; }
+#zt summary::marker { color: #9fb3a8; }
+#zt .zt-table.active { font-weight: 700; color: #1d4d37; }
+#zt details[open] > summary { background: #eef5f0; }
+#zt .zt-struct { font-size: 12px; color: #8b948e; margin-left: .4em; visibility: hidden; }
 #zt summary:hover .zt-struct { visibility: visible; }
-#zt ul.zt-cols { list-style: none; margin: .1em 0 .4em 1.1em; padding: 0 0 0 .6em; border-left: 1px dashed #d5ddd8; font-size: 90%; }
-#zt ul.zt-cols li { padding: .05em 0; }
-#zt ul.zt-cols li.zt-hit > a { background: #fff1a8; }
-#zt .zt-type { color: #888; font-size: 90%; }
+#zt ul.zt-cols { list-style: none; margin: 2px 0 8px 14px; padding: 0 0 0 10px; border-left: 1px dashed #d5ddd8; font-size: 13px; }
+#zt ul.zt-cols li { padding: 2px 0; white-space: normal; }
+#zt ul.zt-cols li.zt-hit > a { background: #fff1a8; border-radius: 3px; }
+#zt .zt-type { color: #8b948e; font-size: 12px; margin-left: 2px; }
 #zt b.zt-pk, #zt b.zt-fk, #zt b.zt-nn { font-size: 72%; font-weight: bold; padding: 0 .35em; margin-left: .3em; border-radius: 3px; }
 #zt b.zt-pk { background: #e8d27a; color: #4a3b00; }
 #zt b.zt-fk { background: #bcd6f5; color: #0f3768; }
 #zt b.zt-nn { background: #e9ecea; color: #555; }
-.zt-tip { margin: .6em 0 1em; padding: .7em 1em; max-width: 1100px; white-space: normal; background: #f1f7f3; border: 1px solid #cfe2d6; border-radius: 8px; line-height: 1.9; }
+.zt-tip { margin: 14px 0 6px; padding: 10px 16px; max-width: 1100px; white-space: normal; background: #fff; border: 1px solid #dfe5e1; border-left: 4px solid #2e8b5f; border-radius: 8px; line-height: 1.9; font-size: 14px; }
 .zt-tip span { display: inline-block; margin-right: 1.4em; }
 .zt-tip b { color: #1d4d37; margin-right: .3em; }
 /* 팀 계정(zipfit_team)으로는 어차피 안 되는 구조 변경·관리 버튼은 숨긴다 (구조는 코드가 관리) */
