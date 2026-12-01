@@ -36,7 +36,8 @@ class ZipfitTree extends Adminer\Plugin {
 		echo "<div id='zt'>\n";
 		echo "<input id='zt-filter' type='search' placeholder='테이블 · 컬럼 검색' autocomplete='off'>\n";
 		echo "<div class='zt-db'><span class='zt-ico zt-ico-db'></span>" . Adminer\h(Adminer\DB) . " <small>" . count($tables) . "개 테이블</small></div>\n";
-		echo "<ul id='tables' class='zt-tables'>\n";
+		// id='tables'는 쓰지 않는다: 테마(pepa-linha)가 그 id를 절대 위치·오른쪽 정렬로 꾸며서 트리가 깨진다.
+		echo "<ul class='zt-tables'>\n";
 		foreach ($tables as $table => $status) {
 			$table = "$table";
 			$select = Adminer\h(Adminer\ME) . 'select=' . urlencode($table);
@@ -59,6 +60,8 @@ class ZipfitTree extends Adminer\Plugin {
 (function () {
 	const input = qs('#zt-filter');
 	const items = qsa('#zt .zt-tables > li');
+	const active = qs('#zt .zt-table.active');
+	if (active) active.scrollIntoView({ block: 'center' });
 	try { input.value = sessionStorage.getItem('zt-filter') || ''; } catch (e) {}
 	function apply() {
 		const q = input.value.trim().toLowerCase();
@@ -87,12 +90,14 @@ JS
 	function head($dark = null) {
 		?>
 <style<?php echo Adminer\nonce(); ?>>
-#zt { margin: .4em 0 1em; }
+/* 왼쪽 메뉴 아래쪽을 트리가 채우고 혼자 스크롤한다 */
+#zt { position: absolute; top: 200px; bottom: 0; left: 15px; right: 15px; overflow-y: auto; padding-bottom: 2em; text-align: left; }
+#zt a { float: none; padding: 0; display: inline; background: none; }
 #zt-filter { width: 100%; box-sizing: border-box; padding: .45em .6em; margin-bottom: .6em; border: 1px solid #c9d3cc; border-radius: 6px; }
 .zt-db { font-weight: bold; margin: .2em 0 .4em; }
 .zt-db small { font-weight: normal; color: #777; }
 .zt-ico-db { display: inline-block; width: .8em; height: .9em; margin-right: .4em; border: 2px solid #3a6f55; border-radius: 50% / 22%; vertical-align: -1px; }
-#zt ul.zt-tables { list-style: none; margin: 0; padding: 0 0 0 .5em; border-left: 1px solid #dfe5e1; }
+#zt ul.zt-tables { list-style: none; margin: 0; padding: 0 0 0 .5em; border-left: 1px solid #dfe5e1; position: static; overflow: visible; }
 #zt ul.zt-tables > li { margin: 0; padding: 0; white-space: nowrap; }
 #zt summary { cursor: pointer; padding: .15em 0; }
 #zt summary::marker { color: #8aa596; }
@@ -107,8 +112,13 @@ JS
 #zt b.zt-pk { background: #e8d27a; color: #4a3b00; }
 #zt b.zt-fk { background: #bcd6f5; color: #0f3768; }
 #zt b.zt-nn { background: #e9ecea; color: #555; }
-.zt-tip { margin: .6em 0 1em; padding: .7em 1em; background: #f1f7f3; border: 1px solid #cfe2d6; border-radius: 8px; line-height: 1.7; }
-.zt-tip b { color: #1d4d37; }
+.zt-tip { margin: .6em 0 1em; padding: .7em 1em; max-width: 1100px; white-space: normal; background: #f1f7f3; border: 1px solid #cfe2d6; border-radius: 8px; line-height: 1.9; }
+.zt-tip span { display: inline-block; margin-right: 1.4em; }
+.zt-tip b { color: #1d4d37; margin-right: .3em; }
+/* 팀 계정(zipfit_team)으로는 어차피 안 되는 구조 변경·관리 버튼은 숨긴다 (구조는 코드가 관리) */
+#menu a[href*="create="], #content a[href*="create="], #content a[href*="&indexes="], #content a[href*="&foreign="], #content a[href*="&trigger="],
+#content input[name="truncate"], #content input[name="drop"], #content input[name="optimize"], #content input[name="check"],
+#content input[name="repair"], #content input[name="analyze"], #content input[name="vacuum"], #content input[name="copy"], #content input[name="move"] { display: none !important; }
 </style>
 <?php
 		echo Adminer\script(<<<'JS'
@@ -118,11 +128,11 @@ document.addEventListener('DOMContentLoaded', function () {
 	// 데이터 화면 위쪽에 편집 방법 안내
 	const tip = document.createElement('div');
 	tip.className = 'zt-tip';
-	tip.innerHTML = '<b>바로 수정</b> 값을 더블클릭 → 고치고 Enter'
-		+ ' &nbsp;·&nbsp; <b>여러 행</b> 왼쪽 체크 후 아래 [수정] / [삭제] / [복제]'
-		+ ' &nbsp;·&nbsp; <b>추가</b> 위쪽 [항목 만들기], CSV는 아래 [가져 오기]'
-		+ ' &nbsp;·&nbsp; <b>내려받기</b> 아래 [내보내기] (CSV, JSON)'
-		+ ' &nbsp;·&nbsp; <b>찾기</b> 위쪽 [검색]에 조건 입력';
+	tip.innerHTML = '<span><b>바로 수정</b>값 더블클릭 → 고친 뒤 [저장]</span>'
+		+ '<span><b>여러 행</b>왼쪽 체크 → 아래 [편집] · [복제] · [삭제]</span>'
+		+ '<span><b>추가</b>위쪽 [항목 만들기] · CSV는 아래 [가져 오기]</span>'
+		+ '<span><b>내려받기</b>아래 [내보내기] (CSV · JSON)</span>'
+		+ '<span><b>찾기</b>위쪽 [검색]에 조건 입력</span>';
 	const form = grid.closest('form');
 	form.parentNode.insertBefore(tip, form);
 	// 더블클릭을 Adminer의 Ctrl+클릭(값 바로 수정)으로 넘긴다
