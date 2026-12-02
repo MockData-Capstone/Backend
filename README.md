@@ -381,7 +381,7 @@ src/main/java/com/mockdata/zipfit/
 | `GET` | `/api/workspaces/{workspaceId}/messages?before=&after=&size=` | 대화 기록 (시간순, 기본 50·최대 100개) | CHAT-02 |
 | `WS` | `/ws/workspaces?workspaceId=&token=` | Workspace 소켓: 채팅과 실시간 동기화 | CHAT-01 |
 | `POST` | `/api/workspaces/{workspaceId}/recommendations` | AI 분석 요청 → 202 (대화 없음·분석 중이면 409) | REC-01 |
-| `GET` | `/api/workspaces/{workspaceId}/recommendations` | 최근 분석 상태 + 최근 완료된 분석의 추천 위치 (`addedAsCandidate` 포함) | REC-02 |
+| `GET` | `/api/workspaces/{workspaceId}/recommendations` | 최근 분석 상태 + 최근 완료된 분석의 추천 위치 (`addedAsCandidate`, 범위 반경 `radiusMeters` 포함). 직전 완료 분석의 추출 조건 `previousConditions`(첫 분석이면 null) | REC-02 |
 | `POST` | `/api/workspaces/{workspaceId}/candidates` | 추천 위치를 후보지로 추가 `{ recommendationId }`, 입지 정보 산출 | CAND-01, LOC-01·02 |
 | `GET` | `/api/workspaces/{workspaceId}/candidates` | 후보지 목록 (입지 정보·투표 집계 요약) | CAND-02 |
 | `GET` | `/api/candidates/{candidateId}` | 후보지 상세 (입지 정보) | CAND-02, LOC-03 |
@@ -397,7 +397,7 @@ src/main/java/com/mockdata/zipfit/
 | `POST` | `/api/workspaces/{workspaceId}/condition` | 조건 확정 (Workspace당 1건) | COND-01 |
 | `PUT` | `/api/workspaces/{workspaceId}/condition` | 확정 조건 수정 (화면 값 전체, 마지막 수정자 기록) | COND-03 |
 | `GET` | `/api/workspaces/{workspaceId}/listing-links?candidateId=` | 매물 검색 링크 (사이트별 url, 반영·제외한 조건) | LINK-01·02 |
-| `GET` | `/api/workspaces/{workspaceId}/rent-deals?latitude=&longitude=&radiusMeters=500` | 추천 범위(원) 안 최근 6개월 전월세 실거래가(연립다세대·오피스텔, 지번 위치)와 네이버 부동산·다방 링크. 각 거래에 그룹 조건(확정 조건, 없으면 분석 초안) 범위 안인지 `matchesCondition`. 키가 없으면 `available: false`와 링크만 | REC-02, LINK-01 |
+| `GET` | `/api/workspaces/{workspaceId}/rent-deals?latitude=&longitude=&radiusMeters=500` | 추천 범위(원) 안 최근 6개월 전월세 실거래가(연립다세대·오피스텔, 지번 위치)와 네이버 부동산·다방 링크. 각 거래에 그룹 조건(확정 조건, 없으면 분석 초안) 범위 안인지 `matchesCondition`. 지번이 없는 단독·다가구는 법정동 단위 통계 `dongStats`(동 중심 좌표, 계약·전세·조건 맞는 수, 월세 전체와 원룸(33㎡ 이하) 보증금·월세 중간값). 키가 없으면 `available: false`와 링크만 | REC-02, LINK-01 |
 | `POST` | `/api/workspaces/{workspaceId}/minigames` | 미니게임 시작 `{ type: ROULETTE \| ROCK_PAPER_SCISSORS, participantUserIds, visitorRule: WINNER \| LOSER }` | GAME-01 |
 | `GET` | `/api/workspaces/{workspaceId}/minigames/current` | 진행 중인 게임 (없으면 `game: null`) | GAME-05 |
 | `GET` | `/api/workspaces/{workspaceId}/minigames` | 끝나거나 중단된 게임 이력 | GAME-06 |
