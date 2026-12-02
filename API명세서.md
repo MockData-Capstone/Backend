@@ -1,32 +1,34 @@
 # 📊 ZIPFIT API명세서
 
 > ℹ️ Notion ZIPFIT API명세서의 로컬 미러입니다(2026-11-01 내보내기 기준). 노션 게스트 권한만 있는 팀원과 Claude 연동을 위해 저장소에 둔 사본입니다.
-> **이 문서와 [`기능명세서.md`](./기능명세서.md)·[`PRD.md`](./PRD.md)가 다르면 기능명세서·PRD를 따릅니다.** 실제 구현과 차이는 [`README.md`](./README.md)의 API 개요와 맨 아래 "기능명세서와 다른 점"에 정리합니다.
+> **2026-12-03에 실제 구현(백엔드 `develop`, PR #38까지)에 맞춰 고쳤습니다.** 요청·응답 필드와 소켓 메시지 모양은 [`README.md`](./README.md)의 "API 개요"를 기준으로 합니다. 기능 단위 규칙은 [`기능명세서.md`](./기능명세서.md)를 따릅니다.
 
 ## auth
 
 | 기능명 | Method | Endpoint | 설명 |
 |---|---|---|---|
-| 회원가입 | POST | `/api/auth/signup` | [AUTH-01] 이메일·비밀번호·닉네임으로 계정을 생성한다. 이미 가입된 이메일이면 409를 반환하고, 비밀번호는 복호화할 수 없는 형태로 저장한다. |
+| 회원가입 | POST | `/api/auth/signup` | [AUTH-01] 이메일·비밀번호·닉네임과 개인정보 수집·이용 동의(`privacyAgreed`)로 계정을 만들고 바로 토큰을 발급한다. 이미 가입된 이메일이면 409를 반환하고, 비밀번호는 복호화할 수 없는 형태로 저장한다. |
 | 이메일 중복 확인 | GET | `/api/auth/email-availability?email=` | [AUTH-01 보조] 가입 전 이메일 사용 가능 여부를 반환한다. 입력 중에 중복을 안내하기 위한 API다. |
-| 카카오 인증 URL 조회 | GET | `/api/auth/kakao/authorize-url` | [AUTH-02 보조] 카카오 로그인 화면으로 보낼 인증 URL을 반환한다. 클라이언트에 앱 키를 노출하지 않기 위해 서버가 생성한다. |
-| 카카오 로그인·가입 | POST | `/api/auth/kakao` | [AUTH-02] 인증 코드로 카카오 사용자 정보를 받아 처리한다. 이미 연동된 계정이면 로그인, 없는 회원이면 자동 생성 후 로그인한다. 같은 이메일의 자체 계정이 있으면 409와 연동용 단기 토큰을 반환하고, 이메일 제공에 동의하지 않았으면 403을 반환한다. |
-| 카카오 계정 연동 확인 | POST | `/api/auth/kakao/link` | [AUTH-02] 연동용 토큰과 기존 계정의 비밀번호를 검증해 카카오 계정을 연동하고 로그인 처리한다. 비밀번호가 틀리면 연동도 로그인도 하지 않는다. |
-| 로그인 | POST | `/api/auth/login` | [AUTH-03] 이메일·비밀번호를 검증해 access token과 refresh token을 발급한다. 실패 시 어느 쪽이 틀렸는지 구분하지 않고 동일한 메시지를 반환한다. |
-| 로그아웃 | POST | `/api/auth/logout` | [AUTH-03] 전달받은 refresh token을 폐기해 더 이상 재발급에 쓸 수 없게 한다. |
-| 토큰 재발급 | POST | `/api/auth/token/refresh` | [AUTH-03 보조] 유효한 refresh token으로 새 access token을 발급한다. 폐기·만료된 토큰이면 401을 반환한다. |
-| 비밀번호 재설정 요청 | POST | `/api/auth/password-reset/request` | [AUTH-07] 가입된 이메일로 재설정 링크를 발송한다. 가입되지 않은 이메일이어도 동일한 응답을 반환한다. 카카오 전용 회원은 비밀번호가 없어 대상이 아니다. |
-| 비밀번호 재설정 확인 | POST | `/api/auth/password-reset/confirm` | [AUTH-07] 재설정 토큰과 새 비밀번호를 받아 비밀번호를 교체하고 기존 refresh token을 모두 폐기한다. 토큰은 일회용이며 만료되면 재요청해야 한다. |
+| 소셜 인증 URL 조회 | GET | `/api/auth/{kakao\|google}/authorize-url` | [AUTH-02 보조] 카카오(또는 구글) 로그인 화면으로 보낼 인증 URL을 반환한다. 클라이언트에 앱 키를 노출하지 않기 위해 서버가 만든다. 구글은 서버에 구현만 되어 있고 화면은 없다(팀 결정 필요). |
+| 소셜 로그인 | POST | `/api/auth/{kakao\|google}` | [AUTH-02] 인증 코드로 소셜 사용자 정보를 받아, 이미 가입한 회원이면 `LOGIN`과 토큰을, 처음이면 `SIGNUP_REQUIRED`와 가입용 단기 토큰을 반환한다. 같은 이메일의 자체 계정이 있으면 409와 연동용 단기 토큰(`linkToken`)을 반환한다. 이메일은 선택 동의다. |
+| 소셜 최초 가입 | POST | `/api/auth/signup/social` | [AUTH-02] 가입용 토큰, 개인정보 동의, 닉네임을 받아 계정을 만들고 로그인 처리한다. |
+| 소셜 계정 연동 (로그인 중) | POST | `/api/auth/{kakao\|google}/link` | [AUTH-08] 연동용 토큰과 기존 계정의 비밀번호를 검증해 소셜 계정을 연동하고 로그인 처리한다. 비밀번호가 틀리면 연동도 로그인도 하지 않는다. |
+| 로그인 | POST | `/api/auth/login` | [AUTH-03] 이메일·비밀번호를 검증해 access token과 refresh token을 발급한다. 실패 시 어느 쪽이 틀렸는지 구분하지 않고 같은 메시지를 반환한다. |
+| 로그아웃 | POST | `/api/auth/logout` | [AUTH-09] 쿠키로 받은 refresh token을 폐기해 더 이상 재발급에 쓸 수 없게 한다. 본문은 없다. |
+| 토큰 재발급 | POST | `/api/auth/token/refresh` | [AUTH-09] 쿠키로 받은 유효한 refresh token으로 새 access token을 발급한다. 폐기·만료된 토큰이면 401을 반환한다. |
+| 비밀번호 재설정 요청 | POST | `/api/auth/password-reset/request` | [AUTH-07] 가입된 이메일로 재설정 링크를 보낸다. 가입되지 않은 이메일이어도 같은 응답을 반환한다. 소셜 전용 회원은 비밀번호가 없어 대상이 아니다. |
+| 비밀번호 재설정 확인 | POST | `/api/auth/password-reset/confirm` | [AUTH-07] 재설정 토큰과 새 비밀번호를 받아 비밀번호를 바꾸고 기존 refresh token을 모두 폐기한다. 토큰은 일회용이며 만료되면 다시 요청해야 한다. |
 
 ## user
 
 | 기능명 | Method | Endpoint | 설명 |
 |---|---|---|---|
-| 내 정보 조회 | GET | `/api/users/me` | [AUTH-04] 이메일, 닉네임, 연동된 로그인 방식(자체/카카오), 비밀번호 보유 여부를 반환한다. 비밀번호 보유 여부는 비밀번호 변경 입력란 표시 여부를 결정한다. |
-| 내 정보 수정 | PATCH | `/api/users/me` | [AUTH-05] 닉네임과 비밀번호를 수정한다. 전달된 필드만 변경하며 닉네임 변경은 참여 중인 모든 Workspace에 반영된다. 카카오 전용 회원은 비밀번호를 변경할 수 없다. |
-| 프로필 이미지 변경 | PATCH | `/api/users/me/profile-image` | [AUTH-05 확장] 프로필 이미지를 업로드해 교체하고, 빈 값을 보내면 기본 이미지로 되돌린다. 허용 형식과 용량 제한을 초과하면 400을 반환한다. |
-| 닉네임 중복 확인 | GET | `/api/users/nickname-availability?nickname=` | [AUTH-01·05 보조] 닉네임 사용 가능 여부를 반환한다. 가입과 정보 수정 두 화면에서 모두 사용한다. |
-| 회원 탈퇴 | DELETE | `/api/users/me` | [AUTH-06] 계정을 탈퇴 처리하고 모든 Workspace 멤버십, 토큰, 알림, 푸시 구독을 정리한다. 작성한 채팅은 '탈퇴한 사용자'로 유지한다. 다른 멤버가 있는 Workspace의 호스트는 위임 후에만 탈퇴할 수 있다. |
+| 내 정보 조회 | GET | `/api/users/me` | [AUTH-04] 이메일, 닉네임, 연동된 로그인 방식(자체/카카오/구글), 비밀번호 보유 여부(`hasPassword`)를 반환한다. 비밀번호 보유 여부는 비밀번호 변경 입력란 표시 여부를 정한다. |
+| 내 정보 수정 | PATCH | `/api/users/me` | [AUTH-05] 닉네임과 비밀번호(`currentPassword` + `newPassword`) 중 보낸 것만 바꾼다. 닉네임 변경은 참여 중인 모든 Workspace에 반영된다. 소셜 전용 회원은 비밀번호를 바꿀 수 없다. |
+| 프로필 이미지 변경 | PATCH | `/api/users/me/profile-image` | [AUTH-05] multipart `image`(jpg·png·webp, 5MB)로 프로필 이미지를 바꾸고, 비워 보내면 기본 이미지로 되돌린다. 형식이나 용량이 맞지 않으면 400을 반환한다. |
+| 소셜 계정 연동 (내 정보) | POST | `/api/users/me/social/{kakao\|google}` | [AUTH-08] 내 정보 화면에서 인증 코드와 비밀번호를 받아 소셜 계정을 연동한다. |
+| 닉네임 중복 확인 | GET | `/api/users/nickname-availability?nickname=` | [AUTH-01·05 보조] 닉네임 사용 가능 여부를 반환한다. 로그인하지 않아도 되며 가입과 정보 수정 화면에서 함께 쓴다. |
+| 회원 탈퇴 | DELETE | `/api/users/me` | [AUTH-06] 계정을 탈퇴 처리하고 모든 Workspace 멤버십, 토큰, 알림, 푸시 구독을 정리한다. 작성한 채팅은 내용을 지우고 `deleted: true`로 남긴다(NFR-016). 다른 멤버가 있는 Workspace의 호스트면 409이며 위임한 뒤에만 탈퇴할 수 있다. |
 
 ## workspace
 
@@ -34,92 +36,112 @@
 |---|---|---|---|
 | Workspace 생성 | POST | `/api/workspaces` | [WS-01] 이름(필수)과 설명(선택)으로 Workspace를 만들고 생성자를 호스트로 등록한다. 이름은 30자, 설명은 200자까지 받는다. |
 | 내 Workspace 목록 조회 | GET | `/api/workspaces` | [WS-02] 내가 속한 Workspace 목록을 반환한다. 각 항목에 이름, 멤버 수, 내 역할, 최근 활동 시각을 담고 최근 활동순으로 정렬한다. |
-| Workspace 상세 조회 | GET | `/api/workspaces/{workspaceId}` | [WS-02] 이름, 설명, 호스트, 멤버 수와 내 역할을 반환한다. 멤버가 아니면 조회할 수 없고, 없거나 삭제된 Workspace는 "찾을 수 없음"으로 안내한다. |
-| Workspace 수정 | PATCH | `/api/workspaces/{workspaceId}` | [WS-03] 호스트가 이름·설명을 수정하며 전달된 필드만 바꾼다. 이름은 비울 수 없고, 변경은 「Workspace 변경 통지」로 모든 멤버 화면에 반영한다. |
+| Workspace 상세 조회 | GET | `/api/workspaces/{workspaceId}` | [WS-02] 이름, 설명, 호스트, 멤버 수와 내 역할(`myRole`)을 반환한다. 멤버가 아니면 조회할 수 없고, 없거나 삭제된 Workspace는 "찾을 수 없음"으로 안내한다. |
+| Workspace 수정 | PATCH | `/api/workspaces/{workspaceId}` | [WS-03] 호스트가 이름·설명을 수정하며 보낸 필드만 바꾼다. 이름은 비울 수 없고, 변경은 「Workspace 변경 통지」로 모든 멤버 화면에 반영한다. |
 | Workspace 삭제 | DELETE | `/api/workspaces/{workspaceId}` | [WS-04] 호스트가 Workspace와 하위 데이터를 삭제하며 복구할 수 없다. 진행 중인 투어와 미니게임은 서버가 자동으로 종료·중단한 뒤 삭제한다. |
-| Workspace 변경 통지 | WS | `WORKSPACE_UPDATED` / `WORKSPACE_DELETED` | [WS-03·04 보조] 수정되면 바뀐 이름·설명을, 삭제되면 삭제 사실을 접속 중인 멤버 전원에게 보낸다. 삭제 통지를 받은 클라이언트는 목록 화면으로 이동한다. 전달 채널은 (확인 필요). |
+| Workspace 변경 통지 | WS | `WORKSPACE_UPDATED` / `WORKSPACE_DELETED` | [WS-03·04 보조] 수정되면 바뀐 이름·설명을, 삭제되면 삭제 사실을 Workspace 소켓(`/ws/workspaces`)으로 접속 중인 멤버 전원에게 보낸다. 삭제 통지 뒤 연결은 4404로 닫히고 클라이언트는 목록 화면으로 이동한다. |
 
 ## member
 
 | 기능명 | Method | Endpoint | 설명 |
 |---|---|---|---|
 | 초대 링크 발급 | POST | `/api/workspaces/{workspaceId}/invitations` | [MEM-01] 호스트가 토큰이 든 초대 링크를 발급하며, 링크는 7일 후 만료된다. Workspace당 유효한 링크는 1개이고, 다시 발급하면 이전 링크는 바로 무효가 된다. |
-| 현재 초대 링크 조회 | GET | `/api/workspaces/{workspaceId}/invitations/current` | [MEM-01 보조] 호스트에게 유효한 초대 링크와 만료 시각을 반환하고, 없으면 없음 상태를 반환한다. |
+| 현재 초대 링크 조회 | GET | `/api/workspaces/{workspaceId}/invitations/current` | [MEM-01 보조] 호스트에게 유효한 초대 링크와 만료 시각을 반환하고, 없으면 `invitation: null`을 반환한다. |
 | 초대 정보 조회 | GET | `/api/invitations/{token}` | [MEM-02 보조] Workspace 이름, 호스트 닉네임, 멤버 수를 반환하고, 만료·무효 링크면 410을 반환한다. 로그인하지 않아도 조회할 수 있다. |
-| 초대 수락 | POST | `/api/invitations/{token}/accept` | [MEM-02] 링크가 유효하면 멤버로 등록하고 Workspace ID를 반환한다. 이미 멤버면 같은 Workspace ID를 반환한다. 만료·무효 링크는 "만료된 초대 링크입니다"로 안내한다. |
-| 멤버 목록 조회 | GET | `/api/workspaces/{workspaceId}/members` | [MEM-03] 멤버의 닉네임, 프로필 이미지, 역할(호스트/멤버), 참여 시각, Workspace 소켓 접속 여부(`online`)를 반환한다. 멤버가 아니면 조회할 수 없다. |
-| 호스트 위임 | PATCH | `/api/workspaces/{workspaceId}/host` | [MEM-04] 호스트가 지정한 멤버를 새 호스트로 바꾸고 기존 호스트는 일반 멤버가 된다. 본인이나 멤버가 아닌 사람에게는 위임할 수 없다. |
+| 초대 수락 | POST | `/api/invitations/{token}/accept` | [MEM-02] 링크가 유효하면 멤버로 등록하고 `{ workspaceId, alreadyMember }`를 반환한다. 이미 멤버면 같은 Workspace ID를 반환한다. 만료·무효 링크는 "만료된 초대 링크입니다"로 안내한다. |
+| 멤버 목록 조회 | GET | `/api/workspaces/{workspaceId}/members` | [MEM-03] 멤버의 닉네임, 프로필 이미지, 역할(호스트/멤버), 참여 시각, Workspace 소켓 접속 여부(`online`)를 참여순으로 반환한다. 멤버가 아니면 조회할 수 없다. |
+| 호스트 위임 | PATCH | `/api/workspaces/{workspaceId}/host` | [MEM-04] 호스트가 `{ userId }`로 지정한 멤버를 새 호스트로 바꾸고 기존 호스트는 일반 멤버가 된다. 본인이나 멤버가 아닌 사람에게는 위임할 수 없다. |
 | 멤버 내보내기 | DELETE | `/api/workspaces/{workspaceId}/members/{userId}` | [MEM-05] 호스트가 대상의 멤버 자격을 없애고 진행 중인 투어에서도 제외한다. 호스트 본인은 내보낼 수 없다. 대상의 채팅은 유지하고 투표는 집계에서 뺀다. |
 | Workspace 나가기 | DELETE | `/api/workspaces/{workspaceId}/members/me` | [MEM-06] 본인의 멤버 자격을 없앤다. 호스트는 위임한 뒤에만 나갈 수 있다. 혼자 남은 호스트에게는 Workspace 삭제를 안내한다. |
-| 멤버 변경 통지 | WS | `MEMBER_JOINED` / `MEMBER_LEFT` / `MEMBER_KICKED` / `HOST_CHANGED` | [MEM 보조] 접속 중인 멤버 전원에게 보내 목록을 갱신하게 한다. 내보내진 당사자에게도 MEMBER_KICKED를 보내 목록 화면으로 이동시킨다. 전달 채널은 「Workspace 변경 통지」와 같다. |
+| 멤버 변경 통지 | WS | `MEMBER_JOINED` / `MEMBER_LEFT` / `MEMBER_KICKED` / `HOST_CHANGED` / `MEMBER_ONLINE` / `MEMBER_OFFLINE` | [MEM 보조] Workspace 소켓으로 접속 중인 멤버 전원에게 보내 목록과 접속 표시를 갱신하게 한다. 내보내진 당사자도 MEMBER_KICKED를 받은 뒤 4403으로 닫혀 목록 화면으로 이동한다. 접속·해제 통지는 같은 회원의 첫 연결·마지막 해제 때만 보낸다. |
 
 ## chat
 
 | 기능명 | Method | Endpoint | 설명 |
 |---|---|---|---|
-| 채팅 소켓 접속 | WS | `/ws/workspaces?workspaceId=` | [CHAT-01·02] Workspace 소켓을 연결하고 access token으로 인증한 뒤 멤버인지 검증한다. 채팅 메시지와 Workspace 실시간 동기화 이벤트를 이 연결로 주고받는다. 다시 연결되면 「대화 기록 조회」의 after로 놓친 메시지를 받는다. |
-| 메시지 전송 | WS | `CHAT_SEND` | [CHAT-01] 클라이언트가 clientMessageId와 내용을 보내면 서버가 저장한 뒤 CHAT_MESSAGE로 멤버 전원에게 보낸다. 비어 있거나 공백뿐인 메시지는 거절하고, 같은 clientMessageId로 다시 보내면 새로 저장하지 않는다. |
+| Workspace 소켓 접속 | WS | `/ws/workspaces?workspaceId=&token=` | [CHAT-01·02] Workspace 소켓을 연결하고 access token으로 인증한 뒤 멤버인지 확인한다. 채팅과 Workspace 실시간 동기화 이벤트(멤버·추천·후보지·투표·조건·미니게임·투어)를 이 연결로 주고받는다. 다시 연결되면 「대화 기록 조회」의 after로 놓친 메시지를 받는다. |
+| 메시지 전송 | WS | `CHAT_SEND` | [CHAT-01] 클라이언트가 clientMessageId와 내용(1~1,000자)을 보내면 서버가 저장한 뒤 CHAT_MESSAGE로 멤버 전원에게 보낸다. 비어 있거나 공백뿐인 메시지는 거절하고, 같은 clientMessageId로 다시 보내면 새로 저장하지 않는다. |
 | 메시지 수신 | WS | `CHAT_MESSAGE` | [CHAT-01] 저장된 메시지를 멤버 전원에게 보낸다. 보낸 사람도 받으며, clientMessageId로 전송 중이던 메시지를 확정 상태로 바꾼다. |
-| 대화 기록 조회 | GET | `/api/workspaces/{workspaceId}/messages?before=&after=&size=` | [CHAT-02] 채팅 기록을 시간순 커서 페이지로 반환한다. before로 이전 기록을, after로 재연결 뒤 놓친 메시지를 받는다. 멤버가 아니면 조회할 수 없고, 기록이 없으면 빈 목록을 반환한다. |
+| 대화 기록 조회 | GET | `/api/workspaces/{workspaceId}/messages?before=&after=&size=` | [CHAT-02] 채팅 기록을 시간순 커서 페이지(기본 50, 최대 100개)로 반환한다. before로 이전 기록을, after로 재연결 뒤 놓친 메시지를 받는다. 멤버가 아니면 조회할 수 없고, 기록이 없으면 빈 목록을 반환한다. |
 
 ## recommendation
 
 | 기능명 | Method | Endpoint | 설명 |
 |---|---|---|---|
-| AI 분석 요청 | POST | `/api/workspaces/{workspaceId}/recommendations` | [REC-01] 대화 기록 분석을 시작하고 바로 접수 결과를 반환한다. 끝나면 「분석 진행 통지」로 알린다. 대화 기록이 없거나 이미 분석 중이면 시작할 수 없다. |
-| 추천 위치 조회 | GET | `/api/workspaces/{workspaceId}/recommendations` | [REC-02] 가장 최근 분석의 상태와 추천 위치 목록(좌표, 추천 이유, 후보지 추가 여부)을 반환한다. 좌표를 얻지 못한 위치는 좌표를 null로 반환하고, 추천이 없으면 빈 목록을 반환한다. |
-| 분석 진행 통지 | WS | `RECOMMENDATION_STARTED` / `RECOMMENDATION_COMPLETED` / `RECOMMENDATION_FAILED` | [REC-01 보조] 시작·완료·실패 사유를 Workspace 소켓 멤버 전원에게 보낸다. 완료 통지를 받으면 「추천 위치 조회」로 결과를 받는다. |
-| LLM 위치 추천 | POST | `/api/ai/recommendations` | [REC-01] 대화 기록을 LLM으로 분석해 조건을 추출하고 추천 위치(좌표, 추천 이유)를 반환한다. 백엔드가 AI 서버를 호출하는 내부 API다. |
-| 경사도 추정 | POST | `/api/ai/slope` | [EXT-01] 좌표 주변의 경사도 수치와 등급(완만/보통/가파름)을 반환한다. 공공데이터로 산출하고 로드뷰 이미지의 AI 분석으로 보완한다. 백엔드가 AI 서버를 호출하는 내부 API다. |
-| 차량 진입 가능여부 추정 | POST | `/api/ai/vehicle-access` | [EXT-01] 좌표 주변 로드뷰 이미지를 AI로 분석해 차량 진입 가능 여부(가능/불가/정보 없음)와 근거를 반환한다. 백엔드가 AI 서버를 호출하는 내부 API다. |
+| AI 분석 요청 | POST | `/api/workspaces/{workspaceId}/recommendations` | [REC-01] 최근 메시지 300개로 분석을 시작하고 바로 202를 반환한다. 끝나면 「분석 진행 통지」로 알린다. 대화 기록이 없거나 이미 분석 중이면 409다. |
+| 추천 위치 조회 | GET | `/api/workspaces/{workspaceId}/recommendations` | [REC-02] 가장 최근 분석의 상태와 최근 완료된 분석의 추천 위치 목록(좌표, 범위 반경 `radiusMeters`, 추천 이유, 후보지 추가 여부 `addedAsCandidate`)을 반환한다. 직전 완료 분석의 추출 조건 `previousConditions`(첫 분석이면 null)를 함께 준다. 좌표를 얻지 못한 위치는 좌표를 null로, 추천이 없으면 빈 목록을 반환한다. |
+| 분석 진행 통지 | WS | `RECOMMENDATION_STARTED` / `RECOMMENDATION_COMPLETED` / `RECOMMENDATION_FAILED` | [REC-01 보조] 시작·완료·실패 사유(`NO_CONDITIONS` 대화 보충, `AI_ERROR`·`TIMEOUT` 재요청)를 Workspace 소켓 멤버 전원에게 보낸다. 완료 통지를 받으면 「추천 위치 조회」로 결과를 받는다. |
+| 조건 제안 조회 | GET | `/api/workspaces/{workspaceId}/condition-suggestions` | [REC-03] 입지 분석이 끝난 후보지를 근거로 경사(`SLOPE`)·차량 진입(`VEHICLE_ACCESS`) 조건 제안과 근거 후보지를 반환한다. 대화나 그룹 조건에 이미 있는 조건은 빼며, 없으면 빈 목록이다. |
+| 조건 제안 받아들이기 | POST | `/api/workspaces/{workspaceId}/condition-suggestions/{SLOPE\|VEHICLE_ACCESS}/accept` | [REC-03] 제안을 조건 초기값에 반영한다. 이미 조건을 확정했으면 확정 조건에 반영한다. 모든 멤버에게 `CONDITION_SUGGESTION_ACCEPTED`를 보낸다. |
+| 추천 범위 실거래가 | GET | `/api/workspaces/{workspaceId}/rent-deals?latitude=&longitude=&radiusMeters=500` | [REC-02, LINK-01] 추천 범위(원) 안 최근 6개월 전월세 실거래가(연립다세대·오피스텔, 지번 위치)와 네이버 부동산·다방 링크를 반환한다. 거래마다 그룹 조건(확정 조건, 없으면 분석 초안) 범위 안인지 `matchesCondition`을 붙인다. 지번이 없는 단독·다가구는 법정동 단위 통계 `dongStats`(동 중심 좌표, 계약·전세·조건 맞는 수, 월세 전체와 원룸(33㎡ 이하) 보증금·월세 중간값)로 준다. 실거래가 키가 없으면 `available: false`와 링크만 준다. |
+| LLM 위치 추천 | POST | `/api/ai/recommendations` | [REC-01] 내부 API(백엔드 → AI 서버). 익명화한 대화(`멤버1` 등)로 조건 8가지를 추출하고, 카카오 로컬로 찾은 추천 위치 최대 3곳(좌표, 반경 500m, 추천 이유)을 반환한다. |
+| 경사도 추정 | POST | `/api/ai/slope` | [LOC-01] 내부 API. 후보지에서 목적지(없으면 가까운 지하철역)까지 OpenStreetMap 기반 도보 경로를 따라 DEM(없으면 위성 고도)으로 평균·최대 경사율과 등급(완만/보통/가파름)을 반환한다. 신뢰도는 낮음이다. |
+| 차량 진입 가능 여부 추정 | POST | `/api/ai/vehicle-access` | [LOC-02] 내부 API. 팀 촬영 지점이면 VLM 판정을, 아니면 건물 외곽선으로 계산한 골목 진입 폭(`widthMeters`, 2.5m 이상 가능)을 반환한다. 둘 다 없으면 `UNKNOWN`이다. 로드뷰 이미지는 분석하지 않는다. |
 
 ## candidate
 
 | 기능명 | Method | Endpoint | 설명 |
 |---|---|---|---|
-| 후보지 추가 | POST | `/api/workspaces/{workspaceId}/candidates` | [CAND-01] 추천 위치를 후보지로 추가하고 모든 멤버 화면에 실시간으로 반영한다. 이미 후보지로 추가된 위치는 중복으로 추가할 수 없다. |
-| 후보지 조회 | GET | `/api/workspaces/{workspaceId}/candidates` | [CAND-02] 후보지 목록(위치, 확장 정보 요약, 투표 집계 요약)을 조회하고, 없으면 빈 상태를 안내한다. |
-| 후보지 제외 | DELETE | `/api/candidates/{candidateId}` | [CAND-03] 후보지를 제외하고 연관된 투표를 삭제해 비교표에도 반영한다. 그룹 멤버면 누가 추가한 후보지든 제외할 수 있다. |
+| 후보지 추가 | POST | `/api/workspaces/{workspaceId}/candidates` | [CAND-01] 추천 위치(`recommendationId`)를 후보지로 추가하고 입지 정보(경사도·진입성·일조·소음)를 한 번 산출해 저장한다. 모든 멤버에게 `CANDIDATE_ADDED`로 알린다. 이미 후보지로 추가된 위치는 중복으로 추가할 수 없다. |
+| 후보지 목록 조회 | GET | `/api/workspaces/{workspaceId}/candidates` | [CAND-02] 후보지 목록(위치, 입지 정보 요약, 투표 집계 요약)을 조회하고, 없으면 빈 목록을 반환한다. |
+| 후보지 상세 조회 | GET | `/api/candidates/{candidateId}` | [CAND-02, LOC-03] 후보지와 입지 정보(경사율·등급, 진입성 판정과 골목 폭, 일조·소음, 근거·출처·신뢰도)를 반환한다. |
+| 후보지 이름 수정 | PATCH | `/api/candidates/{candidateId}` | [CAND-04] `{ name }`으로 이름을 바꾸고 모든 멤버에게 `CANDIDATE_UPDATED`로 알린다. 이름은 비울 수 없다. |
+| 후보지 제외 | DELETE | `/api/candidates/{candidateId}` | [CAND-03] 후보지를 제외하고 연관된 투표를 삭제해 비교표에도 반영한다. 그룹 멤버면 누가 추가한 후보지든 제외할 수 있다. 모든 멤버에게 `CANDIDATE_REMOVED`로 알린다. |
 
 ## comparison
 
 | 기능명 | Method | Endpoint | 설명 |
 |---|---|---|---|
-| 비교표 생성 및 갱신 | POST | `/api/workspaces/{workspaceId}/comparisons` | [CMP-01] 후보지별 경사도, 일조량, 소음 위험 정보로 비교표를 생성한다. 후보지가 2개 미만이면 생성을 제한하고, 기존 비교표가 있으면 최신 정보로 갱신한다. |
-| 비교표 조회 | GET | `/api/workspaces/{workspaceId}/comparisons` | [CMP-02] 생성된 후보지 비교표를 조회한다. 비교표가 없으면 생성을 안내한다. |
+| 비교표 조회 | GET, POST | `/api/workspaces/{workspaceId}/comparisons?candidateIds=` | [CMP-01] 요청할 때마다 최신 후보지 입지 정보로 비교표(경사도, 진입성, 일조, 소음, 투표 집계)를 만든다. 비교표는 저장하지 않으며 GET과 POST의 결과는 같다. 후보지가 2개 미만이면 409다. |
 
 ## vote
 
 | 기능명 | Method | Endpoint | 설명 |
 |---|---|---|---|
-| 후보지 투표 | POST | `/api/candidates/{candidateId}/votes` | [VOTE-01] 찬성 또는 반대 투표를 등록하고 집계를 실시간으로 반영한다. 후보지당 멤버별 1표이고 이미 투표했으면 변경 기능을 이용한다. |
-| 투표 변경 | PATCH | `/api/candidates/{candidateId}/votes/me` | [VOTE-03] 기존 투표를 변경한다. 실시간으로 반영되며, 다른 멤버의 투표 변경·투표 철회는 불가능하다. |
-| 투표 결과 조회 | GET | `/api/workspaces/{workspaceId}/votes` | [VOTE-02] 후보지별 찬성·반대 수와 멤버별 투표 현황을 조회한다. 투표가 없는 후보지는 0표로 표시한다. |
+| 후보지 투표 | POST | `/api/candidates/{candidateId}/votes` | [VOTE-01] `{ choice: AGREE \| DISAGREE }`로 찬성 또는 반대 투표를 등록하고 `VOTE_UPDATED`로 집계를 실시간 반영한다. 후보지당 멤버별 1표이고 이미 투표했으면 변경 API를 쓴다. |
+| 투표 변경 | PATCH | `/api/candidates/{candidateId}/votes/me` | [VOTE-03] 내 투표를 변경한다. 실시간으로 반영되며, 다른 멤버의 투표 변경과 투표 철회는 할 수 없다. |
+| 투표 결과 조회 | GET | `/api/workspaces/{workspaceId}/votes` | [VOTE-02] 후보지별 찬성·반대 수, 의견 갈림(`split`, 찬성·반대 각각 1표 이상), 멤버별 선택을 조회한다. 투표가 없는 후보지는 0표로 표시한다. |
+
+## condition
+
+| 기능명 | Method | Endpoint | 설명 |
+|---|---|---|---|
+| 확정 조건 조회 | GET | `/api/workspaces/{workspaceId}/condition` | [COND-02] 확정 조건과 초기값 `{ condition, draft }`를 반환한다. 확정 전이면 `condition: null`이고, `draft`는 최근 분석의 추출 조건과 받아들인 제안으로 채운다. |
+| 조건 확정 | POST | `/api/workspaces/{workspaceId}/condition` | [COND-01] 가격(보증금·월세 범위)과 면적(방 구조 또는 ㎡ 범위)을 확정한다. Workspace당 1건이라 이미 있으면 409이고, 범위의 최솟값이 최댓값보다 크면 400이다. |
+| 확정 조건 수정 | PUT | `/api/workspaces/{workspaceId}/condition` | [COND-03] 화면 값 전체로 확정 조건을 바꾸고 마지막 수정자를 기록한다. 확정 전이면 404다. 동시에 수정하면 마지막 저장을 반영한다. |
+| 조건 변경 통지 | WS | `CONDITION_UPDATED` / `CONDITION_SUGGESTION_ACCEPTED` | [COND-03, REC-03 보조] 확정 조건이 바뀌면 바뀐 조건(`lastModifiedBy` 포함)을, 제안을 받아들이면 제안 유형을 Workspace 소켓 멤버 전원에게 보낸다. |
+
+## listing
+
+| 기능명 | Method | Endpoint | 설명 |
+|---|---|---|---|
+| 매물 검색 링크 | GET | `/api/workspaces/{workspaceId}/listing-links?candidateId=` | [LINK-01·02] 선택한 후보지 위치와 확정 조건으로 네이버 부동산·다방 검색 결과 링크를 사이트별로 만들고, 반영한 조건과 뺀 조건(`excludedConditions`)을 함께 준다. 두 사이트 모두 위치·보증금·월세·방 구조·면적을 주소로 받는다. 링크는 저장하지 않고 요청 시 만든다. 매물 데이터는 수집하지 않는다. |
 
 ## minigame
 
 | 기능명 | Method | Endpoint | 설명 |
 |---|---|---|---|
-| 미니게임 시작 | POST | `/api/workspaces/{workspaceId}/minigames` | [GAME-01] 게임 종류(룰렛/가위바위보), 참여 멤버, 가위바위보의 방문자 기준(승자/패자)을 받아 게임을 생성하고 참여 멤버에게 알린다. 참여 멤버 2명 미만이거나 진행 중인 게임이 있으면 시작할 수 없다. |
-| 진행 중인 미니게임 조회 | GET | `/api/workspaces/{workspaceId}/minigames/current` | [GAME-03 보조] 진행 중인 게임이 있으면 반환하고 없으면 '없음' 상태를 반환한다. |
-| 미니게임 이력 조회 | GET | `/api/workspaces/{workspaceId}/minigames` | [GAME-03 보조] 종료된 게임 목록을 최신순으로 반환한다. |
-| 미니게임 결과 조회 | GET | `/api/minigames/{gameId}` | [GAME-03] 게임 종류, 상태, 참여 멤버, 라운드 이력, 선정된 방문자를 반환한다. 결과가 확정되기 전에는 방문자를 null로 반환한다. |
+| 미니게임 시작 | POST | `/api/workspaces/{workspaceId}/minigames` | [GAME-01] 게임 종류(`ROULETTE` / `ROCK_PAPER_SCISSORS`), 참여 멤버, 가위바위보의 방문자 기준(`WINNER` / `LOSER`)을 받아 게임을 만들고 참여 멤버에게 알린다. 참여 멤버는 Workspace 소켓에 접속 중인 멤버만 고를 수 있다. 2명 미만이거나 진행 중인 게임이 있으면 시작할 수 없다. |
+| 진행 중인 미니게임 조회 | GET | `/api/workspaces/{workspaceId}/minigames/current` | [GAME-05] 진행 중인 게임이 있으면 반환하고 없으면 `game: null`을 반환한다. |
+| 미니게임 이력 조회 | GET | `/api/workspaces/{workspaceId}/minigames` | [GAME-06] 끝나거나 중단된 게임 목록을 최신순으로 반환한다. |
+| 미니게임 결과 조회 | GET | `/api/minigames/{gameId}` | [GAME-03] 게임 종류, 상태, 참여 멤버, 라운드 이력, 선정된 방문자를 반환한다. 결과가 확정되기 전에는 방문자를 null로, 진행 중 라운드의 선택은 비공개로 반환한다. |
 | 룰렛 추첨 | POST | `/api/minigames/{gameId}/draw` | [GAME-02] 서버가 참여 멤버 중 무작위로 1명을 방문자로 확정한다. 룰렛 회전 연출 전에 결과가 노출되지 않게 시작과 분리한다. |
-| 가위바위보 선택 제출 | POST | `/api/minigames/{gameId}/rounds/{roundNo}/choices` | [GAME-02] 라운드 선택을 제출한다. 전원이 제출하면 승패를 판정해 기준에 해당하는 멤버만 다음 라운드에 남기고 결과는 WebSocket으로 전달한다. 한 라운드에 중복 제출할 수 없다. |
-| 미니게임 중단 | DELETE | `/api/minigames/{gameId}` | [GAME-04] 진행 중인 게임을 ABORTED로 바꾼다. 시작한 멤버가 호출하며, 참가자 이탈로 2명 미만이 되면 서버가 자동으로 중단한다. 종료된 게임의 결과는 삭제할 수 없다. |
+| 가위바위보 선택 제출 | POST | `/api/minigames/{gameId}/rounds/{roundNo}/choices` | [GAME-02] `{ choice: ROCK \| PAPER \| SCISSORS }`로 라운드 선택을 제출한다. 10초 안에 내지 않으면 서버가 무작위로 고른다. 전원이 제출하면 승패를 판정해 기준에 해당하는 멤버만 다음 라운드에 남긴다. 한 라운드에 중복 제출할 수 없다. |
+| 미니게임 중단 | DELETE | `/api/minigames/{gameId}` | [GAME-04] 시작한 멤버가 진행 중인 게임을 중단한다. 지우지 않고 `ABORTED`가 된 게임을 200으로 돌려준다. 참가자 이탈로 2명 미만이 되면 서버가 자동으로 중단한다. 끝난 게임의 결과는 삭제할 수 없다. |
+| 미니게임 진행 통지 | WS | `GAME_STARTED` / `ROUND_OPENED` / `ROUND_CHOICE_SUBMITTED` / `ROUND_RESULT` / `GAME_PLAYER_LEFT` / `GAME_FINISHED` / `GAME_ABORTED` | [GAME-02·04, SIG-06] 게임 중에는 투어 방이 없으므로 Workspace 소켓으로 보낸다. 시작, 라운드 개시, 누가 냈는지(무엇을 냈는지는 라운드가 끝나야 공개), 라운드 결과와 탈락자, 참가자 이탈, 최종 방문자, 중단을 참여 멤버 전원에게 동시에 보낸다. 방문자는 GAME_FINISHED에서 처음 공개한다. |
 
 ## tour
 
 | 기능명 | Method | Endpoint | 설명 |
 |---|---|---|---|
-| 실시간 투어 시작 | POST | `/api/workspaces/{workspaceId}/tours` | [TOUR-01] 미니게임으로 선정된 방문자가 투어 세션을 생성하고 시그널링 접속 정보를 받는다. 선정된 방문자가 아니거나 진행 중인 투어가 있으면 시작할 수 없다. 시작 시 멤버에게 알림을 발송한다. |
-| 투어 상태·참여자 조회 | GET | `/api/workspaces/{workspaceId}/tours/current` | [TOUR-03] 진행 여부, 방문자, 참여자 목록과 연결 상태, 현재·최대 인원을 반환한다. 진행 중인 투어가 없으면 '없음' 상태를 반환한다. |
-| 투어 이력 조회 | GET | `/api/workspaces/{workspaceId}/tours` | [TOUR-04 보조] 종료된 투어의 방문자, 시작·종료 시각 목록을 반환한다. |
-| 실시간 투어 참여 | POST | `/api/tours/{tourId}/participants?recordingConsent=` | [TOUR-02] 진행 중인 투어에 참여자로 등록하고 시그널링 접속 정보를 받는다. 최대 인원을 초과하거나 진행 중이 아닌 투어에는 참여할 수 없다. 녹화 중이면 `recordingConsent=true`로 녹화에 동의해야 참여할 수 있다(아니면 409 `RECORDING_CONSENT_REQUIRED`, TOUR-07). |
-| 투어 나가기 | DELETE | `/api/tours/{tourId}/participants/me` | [TOUR-04] 본인의 연결만 종료하고 퇴장 시각을 기록한다. 세션은 유지된다. |
-| 투어 종료 | DELETE | `/api/tours/{tourId}` | [TOUR-04] 방문자가 세션을 종료한다. 모든 참여자의 연결이 끊기고 종료 시각이 기록된다. 방문자가 아닌 참여자는 종료할 수 없다. |
-| 방문자 투어 재참여 | POST | `/api/tours/{tourId}/rejoin` | [TOUR-05] 접속이 끊긴 방문자가 진행 중인 세션에 다시 들어온다. 해당 세션의 방문자만 호출할 수 있다. |
-| ICE 서버 정보 조회 | GET | `/api/tours/{tourId}/ice-servers` | [TOUR-02 보조] STUN·TURN 서버 주소와 시간 제한 자격증명을 요청 시 단기 발급한다. |
+| 실시간 투어 시작 | POST | `/api/workspaces/{workspaceId}/tours` | [TOUR-01] 가장 최근 미니게임의 방문자가 투어를 만들고 `{ tour, signalingPath, ice }`를 받는다. 방문자가 아니거나 진행 중인 투어가 있으면 시작할 수 없다. 멤버에게 `TOUR_STARTED`와 알림을 보낸다. |
+| 투어 상태·참여자 조회 | GET | `/api/workspaces/{workspaceId}/tours/current` | [TOUR-03] 진행 여부, 방문자, 참여자 목록과 연결 상태, 현재·최대 인원, 진행 중인 녹화(`recording`)를 반환한다. 진행 중인 투어가 없으면 `tour: null`을 반환한다. |
+| 투어 이력 조회 | GET | `/api/workspaces/{workspaceId}/tours` | [TOUR-06] 종료된 투어의 방문자, 시작·종료 시각 목록을 반환한다. |
+| 실시간 투어 참여 | POST | `/api/tours/{tourId}/participants?recordingConsent=` | [TOUR-02] 진행 중인 투어에 참여자로 등록하고 `{ tour, signalingPath, ice }`를 받는다. 방문자 포함 최대 6명이며, 진행 중이 아닌 투어에는 참여할 수 없다. 녹화 중이면 `recordingConsent=true`로 녹화에 동의해야 참여할 수 있다(아니면 409 `RECORDING_CONSENT_REQUIRED`, TOUR-07). |
+| 투어 나가기 | DELETE | `/api/tours/{tourId}/participants/me` | [TOUR-04] 시청자 본인의 연결만 끊고 퇴장 시각을 기록한다. 투어는 유지된다. |
+| 투어 종료 | DELETE | `/api/tours/{tourId}` | [TOUR-04] 방문자가 투어를 종료한다. 모든 참여자의 연결이 끊기고 종료 시각이 기록된다. 방문자가 아닌 참여자는 종료할 수 없다. |
+| 방문자 투어 재참여 | POST | `/api/tours/{tourId}/rejoin` | [TOUR-05] 접속이 끊긴 방문자가 진행 중인 투어에 다시 들어온다. 해당 투어의 방문자만 호출할 수 있고, 3분 안에 돌아오지 않으면 투어는 자동 종료된다. |
+| ICE 서버 정보 조회 | GET | `/api/tours/{tourId}/ice-servers` | [TOUR-02 보조] STUN·TURN 서버 주소와 시간 제한 자격증명을 발급한다. `expiresAt` 전에 다시 받는다. |
 | 녹화 요청 | POST | `/api/tours/{tourId}/recordings` | [TOUR-07] 방문자가 녹화 형식(`mimeType`, video/webm 또는 video/mp4)을 보내 녹화를 요청한다. 연결된 참여자 모두에게 동의를 묻고(RECORDING_UPDATED), 모두 동의하면 녹화가 시작된다. 방문자 혼자면 바로 시작한다. 투어당 진행 중인 녹화는 1개다. |
 | 녹화 동의·거절 | POST | `/api/recordings/{recordingId}/consents` | [TOUR-07] 참여자가 `agreed`로 동의·거절한다. 한 명이라도 거절하면 녹화하지 않고, 녹화 중에 거절하면 동의 철회로 보고 녹화를 멈춘다. 동의는 회원·시각·안내 문구 버전과 함께 기록한다. 1분 안에 모두 답하지 않으면 취소된다. |
 | 녹화 멈춤 | POST | `/api/recordings/{recordingId}/stop` | [TOUR-07] 참여자 누구나 녹화를 멈추거나 동의 대기 중인 요청을 취소한다. 투어가 끝나도 녹화가 끝난다. |
@@ -127,31 +149,30 @@
 | 녹화 목록 조회 | GET | `/api/workspaces/{workspaceId}/recordings` | [TOUR-08] 다시 볼 수 있는 녹화를 최신순으로 반환한다(녹화한 방문자, 시작·종료 시각, 크기, 동의 기록, 자동 삭제 시각). 그룹 멤버만 조회한다. |
 | 녹화 영상 보기 | GET | `/api/recordings/{recordingId}/video` | [TOUR-08] 저장된 조각을 복호화해 이어서 내보낸다. 그룹 멤버만 볼 수 있고 캐시하지 않는다(`Cache-Control: no-store`). |
 | 녹화 삭제 | DELETE | `/api/recordings/{recordingId}` | [TOUR-09] 녹화한 방문자, 그 녹화에 동의한 참여자, 호스트가 영상과 동의 기록을 지운다. 녹화 중에는 지울 수 없다. 끝난 뒤 30일이 지나면 서버가 자동으로 지운다. |
+| 투어 시작 통지 | WS | `TOUR_STARTED` / `TOUR_ENDED` | [TOUR-01·04 보조] 투어가 시작되거나 끝나면 Workspace 소켓 멤버 전원에게 투어 상태(또는 `{ tourId, reason }`)를 보낸다. |
 
 ## signaling
 
 | 기능명 | Method | Endpoint | 설명 |
 |---|---|---|---|
-| 시그널링 접속 | WS | `/ws/signaling?tourId=` | 연결 후 토큰으로 인증하고 해당 투어의 참여자인지 검증한다. 입장 시 JOIN을 보내고 JOINED로 기존 참여자 목록과 방문자 ID를 받는다. |
-| 연결 협상 메시지 중계 | WS | `OFFER` / `ANSWER` / `ICE_CANDIDATE` | SDP offer·answer와 ICE 후보를 지정한 상대에게만 전달한다. 브로드캐스트하지 않고 저장하지 않는다. |
-| 참여자 입·퇴장 통지 | WS | `PEER_JOINED` / `PEER_LEFT` | 참여자가 들어오거나 나가면 방 안에 통지한다. 방문자는 PEER_JOINED를 받아 새 참여자에게만 offer를 생성한다. |
-| 연결 상태 보고 | WS | `CONNECTION_STATE` | 클라이언트가 연결 상태(CONNECTING/CONNECTED/DISCONNECTED)를 보고한다. 서버는 TOUR-03 조회 결과와 '방문자 연결 끊김' 표시에 사용한다. |
-| 미니게임 진행 통지 | WS | `GAME_STARTED` / `ROUND_OPENED` / `ROUND_RESULT` / `GAME_FINISHED` | 게임 시작, 라운드 개시, 라운드 결과와 탈락자, 최종 방문자를 참여 멤버 전원에게 동시에 전달한다. |
-| 녹화 상태 통지 | WS | `RECORDING_UPDATED` | [TOUR-07] 녹화 요청·동의·시작·멈춤·취소 때마다 녹화 상태(동의 기록 포함)를 모든 참여자에게 보낸다. 받은 화면은 동의 팝업과 "녹화 중" 표시를 바꾼다. 영상 자체는 이 경로로 지나가지 않는다. |
-| 투어 종료 통지 | WS | `TOUR_ENDED` | 방문자가 투어를 종료하거나 Workspace가 삭제되면 모든 참여자에게 종료를 알리고 연결을 정리하도록 한다. |
+| 시그널링 접속 | WS | `/ws/signaling?tourId=&token=` | [SIG-01] 투어 시작·참여 응답의 `signalingPath`에 토큰을 붙여 연결한다. 해당 투어의 참여자인지 확인하고, 입장 시 JOIN을 보내면 JOINED로 기존 참여자 목록과 방문자 ID를 받는다. JOIN 전에는 중계하지 않는다. |
+| 연결 협상 메시지 중계 | WS | `OFFER` / `ANSWER` / `ICE_CANDIDATE` | [SIG-02] SDP offer·answer와 ICE 후보를 `targetUserId`로 지정한 상대에게만 전달하고, 받는 쪽에는 `fromUserId`를 붙인다. 브로드캐스트하지 않고 저장하지 않는다. |
+| 참여자 입·퇴장 통지 | WS | `PEER_JOINED` / `PEER_LEFT` | [SIG-03] 참여자가 들어오거나 나가면 방 안에 알린다. 방문자는 PEER_JOINED를 받아 새 참여자에게만 offer를 만든다. |
+| 연결 상태 보고 | WS | `CONNECTION_STATE` / `PEER_STATE` | [SIG-04] 클라이언트가 연결 상태(CONNECTING/CONNECTED/DISCONNECTED)를 보고하면, 서버는 투어 상태 조회(TOUR-03)에 반영하고 다른 참여자에게 PEER_STATE로 알린다("방문자 연결 끊김" 표시). |
+| 녹화 상태 통지 | WS | `RECORDING_UPDATED` | [TOUR-07] 녹화 요청·동의·시작·멈춤·취소 때마다 녹화 상태(`PENDING_CONSENT` / `RECORDING` / `COMPLETED` / `CANCELLED`, 동의 기록 포함)를 모든 참여자에게 보낸다. 받은 화면은 동의 팝업과 "녹화 중" 표시를 바꾼다. 영상 자체는 이 경로로 지나가지 않는다. |
+| 투어 종료 통지 | WS | `TOUR_ENDED` | [SIG-05] 방문자가 투어를 종료하거나, 재참여 대기 시간이 지나거나, Workspace가 삭제되면 모든 참여자에게 종료를 알리고 4404로 연결을 닫는다. |
 
 ## notification
 
 | 기능명 | Method | Endpoint | 설명 |
 |---|---|---|---|
-| 알림 소켓 접속 | WS | `/ws/notifications` | [NOTI-01] 연결 후 access token으로 인증한다. 같은 회원의 여러 탭·기기 연결에 모두 전달하되 알림은 한 번만 기록한다. 토큰이 만료되면 서버가 연결을 닫는다. |
-| 새 알림 통지 | WS | `NOTIFICATION_CREATED` | [NOTI-01] 새 알림과 읽지 않은 개수를 접속 중인 대상에게 보내고, 접속 중이 아니면 웹 푸시로 보낸다. 행위자 본인에게는 보내지 않는다. 채팅 알림은 Workspace별로 읽지 않은 1건에 묶는다. |
+| 알림 소켓 접속 | WS | `/ws/notifications?token=` | [NOTI-01] 로그인한 동안 열어 두며 서버가 보내기만 한다. 같은 회원의 여러 탭·기기 연결에 모두 전달하되 알림은 한 번만 기록한다. 토큰이 만료되면 서버가 연결을 닫는다. |
+| 새 알림 통지 | WS | `NOTIFICATION_CREATED` | [NOTI-01] 새 알림과 읽지 않은 개수를 접속 중인 대상에게 보낸다. 행위자 본인에게는 보내지 않는다. 새 메시지 알림은 Workspace별로 읽지 않은 1건에 묶이고 `count`가 늘어나며, 그 Workspace 소켓에 접속해 있으면 보내지 않는다. 알림 유형은 `MEMBER_JOINED`, `NEW_MESSAGE`, `ANALYSIS_COMPLETED`, `VOTE_NEEDED`, `TOUR_STARTED`다. |
 | 읽음 상태 동기화 | WS | `NOTIFICATION_READ` | [NOTI-03 보조] 읽음 처리하면 같은 회원의 다른 연결에 읽은 알림 ID와 읽지 않은 개수를 보낸다. |
-| 보고 있는 Workspace 보고 | WS | `VIEWING_WORKSPACE` | [NOTI-01 보조] 클라이언트가 보고 있는 Workspace ID(없으면 null)를 보낸다. 보고 있으면 새 채팅 알림을 보내지 않는다. 채팅 소켓 구독으로 판단할 수 있으면 생략한다. |
-| 알림함 조회 | GET | `/api/notifications?cursor=&size=&unreadOnly=` | [NOTI-02] 내 알림을 최신순 커서 페이지로 반환하고 읽지 않은 개수를 함께 준다. 나간 Workspace의 알림은 빼고, 삭제된 리소스의 알림은 링크를 비활성으로 표시한다. 2주가 지난 알림은 반환하지 않는다. |
+| 알림함 조회 | GET | `/api/notifications?cursor=&size=&unreadOnly=` | [NOTI-02] 내 알림을 최신순 커서 페이지(`{ items, nextCursor, hasNext, unreadCount }`)로 반환한다. 나간 Workspace의 알림은 빼고, 삭제된 리소스의 알림은 링크를 비활성으로 표시한다. 2주가 지난 알림은 반환하지 않는다. |
 | 읽지 않은 알림 개수 조회 | GET | `/api/notifications/unread-count` | [NOTI-02 보조] 헤더 배지에 쓸 읽지 않은 개수만 반환한다. |
-| 알림 읽음 처리 | PATCH | `/api/notifications/{notificationId}/read` | [NOTI-03] 알림 하나를 읽음으로 바꾸고 읽지 않은 개수를 반환한다. 이미 읽은 알림은 상태를 바꾸지 않는다. |
-| 전체 읽음 처리 | PATCH | `/api/notifications/read-all` | [NOTI-03] 내 읽지 않은 알림을 모두 읽음으로 바꾸고 바뀐 개수를 반환한다. |
-| 웹 푸시 공개키 조회 | GET | `/api/push-subscriptions/vapid-public-key` | [NOTI-04 보조] 서비스 워커가 구독을 만들 때 쓰는 VAPID 공개키를 반환한다. |
-| 웹 푸시 구독 등록 | POST | `/api/push-subscriptions` | [NOTI-04] 구독 정보를 회원·기기 단위로 저장하고, 같은 endpoint가 있으면 갱신한다. 다른 회원의 endpoint면 현재 회원으로 옮긴다. |
-| 웹 푸시 구독 해제 | DELETE | `/api/push-subscriptions?endpoint=` | [NOTI-05] 지정한 endpoint의 구독을 삭제한다. 본인 구독만 해제할 수 있고, 로그아웃할 때도 현재 기기의 구독을 해제한다. |
+| 알림 읽음 처리 | PATCH | `/api/notifications/{notificationId}/read` | [NOTI-03] 알림 하나를 읽음으로 바꾸고 `{ notificationId, unreadCount }`를 반환한다. 이미 읽은 알림은 상태를 바꾸지 않는다. |
+| 전체 읽음 처리 | PATCH | `/api/notifications/read-all` | [NOTI-03] 내 읽지 않은 알림을 모두 읽음으로 바꾸고 `{ updatedCount, unreadCount }`를 반환한다. |
+| 웹 푸시 공개키 조회 | GET | `/api/push-subscriptions/vapid-public-key` | [NOTI-04 보조] 서비스 워커가 구독을 만들 때 쓰는 VAPID 공개키를 반환한다. `enabled: false`면 웹 푸시를 쓰지 않는다. |
+| 웹 푸시 구독 등록 | POST | `/api/push-subscriptions` | [NOTI-04, P2] `PushSubscription.toJSON()` 그대로 받아 회원·기기 단위로 저장하고, 같은 endpoint가 있으면 갱신한다. 다른 회원의 endpoint면 현재 회원으로 옮긴다. 실제 푸시 발송은 아직 로그만 남긴다. |
+| 웹 푸시 구독 해제 | DELETE | `/api/push-subscriptions?endpoint=` | [NOTI-05, P2] 지정한 endpoint의 구독을 삭제한다. 본인 구독만 해제할 수 있고, 로그아웃할 때도 현재 기기의 구독을 해제한다. |
