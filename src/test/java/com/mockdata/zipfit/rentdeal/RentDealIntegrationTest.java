@@ -130,7 +130,7 @@ class RentDealIntegrationTest extends ScenarioTestSupport {
 			.andExpect(jsonPath("$.available").value(false))
 			.andExpect(jsonPath("$.deals", hasSize(0)))
 			.andExpect(jsonPath("$.dongStats", hasSize(0)))
-			.andExpect(jsonPath("$.links[*].site").value(contains("NAVER_LAND", "ZIGBANG")));
+			.andExpect(jsonPath("$.links[*].site").value(contains("NAVER_LAND", "DABANG")));
 
 		Long other = createWorkspace(s.host(), "다른방");
 		String outsider = signupLocal("outsider@zipfit.com", "password1", "외부인").accessToken();
