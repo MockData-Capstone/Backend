@@ -74,7 +74,7 @@
 | **3. 입지 분석** | `LOC-01~05` | 목적지까지 도보 경로 **경사도**(수치지형도 표고/DEM), **차량 진입성**(건물 외곽선으로 계산한 골목 폭 + 촬영 지점 VLM, 판정이 없으면 프론트가 로드뷰 유무로 1차 판단), 일조(브이월드 건물정보 + 동지 태양 위치)·소음(주변 소음원 거리) 추정(P1), 로드뷰 직접 확인(P1) | P0 (일부 P1) |
 | **4. 후보지·비교** | `CAND-01~04`, `CMP-01` | 후보지 추가/조회/제외/이름 수정(좌표·이름만 저장), 경사도·진입성 비교표(요청 시 생성, 미저장) | P0 |
 | **5. 투표** | `VOTE-01~03` | 후보지별 찬성/반대 1표(변경 가능), 멤버별 기록·집계, "의견 갈림" 표시 | P0 |
-| **6. 조건 확정·매물 연동** | `COND-01~03`, `LINK-01~02` | LLM 추출 조건을 초기값으로 조건 확정(Workspace당 1건), 네이버부동산·직방 검색결과 **딥링크 생성**(크롤링 없음) | P0 |
+| **6. 조건 확정·매물 연동** | `COND-01~03`, `LINK-01~02` | LLM 추출 조건을 초기값으로 조건 확정(Workspace당 1건), 네이버부동산·다방 검색결과 **딥링크 생성**(크롤링 없음) | P0 |
 | **7. 미니게임·실시간 투어** | `GAME-01~06` | 룰렛/가위바위보로 방문자 1명 선정, 진행 중단 가능 | P0 (이력 조회는 P1) |
 | | `TOUR-01~06`, `SIG-01~06` | 모바일 웹 송출(방문자) → P2P 우선, 불가 시 TURN 중계 → 끊김 시 자동 재연결·재참여. **최대 6인**(4인부터 검증), **10분 이상 끊김 없이 유지** | P0 (이력 조회는 P1) |
 | | `TOUR-07~09` | 투어 녹화: **참여자 전원 동의**해야 시작, 녹화 중 표시, **AES-256-GCM 암호화 저장**, 그룹 멤버만 다시 보기, **30일 뒤 자동 삭제** | P1 |
@@ -397,7 +397,7 @@ src/main/java/com/mockdata/zipfit/
 | `POST` | `/api/workspaces/{workspaceId}/condition` | 조건 확정 (Workspace당 1건) | COND-01 |
 | `PUT` | `/api/workspaces/{workspaceId}/condition` | 확정 조건 수정 (화면 값 전체, 마지막 수정자 기록) | COND-03 |
 | `GET` | `/api/workspaces/{workspaceId}/listing-links?candidateId=` | 매물 검색 링크 (사이트별 url, 반영·제외한 조건) | LINK-01·02 |
-| `GET` | `/api/workspaces/{workspaceId}/rent-deals?latitude=&longitude=&radiusMeters=500` | 추천 범위(원) 안 최근 6개월 전월세 실거래가(연립다세대·오피스텔, 지번 위치)와 네이버 부동산·직방 링크. 각 거래에 그룹 조건(확정 조건, 없으면 분석 초안) 범위 안인지 `matchesCondition`. 키가 없으면 `available: false`와 링크만 | REC-02, LINK-01 |
+| `GET` | `/api/workspaces/{workspaceId}/rent-deals?latitude=&longitude=&radiusMeters=500` | 추천 범위(원) 안 최근 6개월 전월세 실거래가(연립다세대·오피스텔, 지번 위치)와 네이버 부동산·다방 링크. 각 거래에 그룹 조건(확정 조건, 없으면 분석 초안) 범위 안인지 `matchesCondition`. 키가 없으면 `available: false`와 링크만 | REC-02, LINK-01 |
 | `POST` | `/api/workspaces/{workspaceId}/minigames` | 미니게임 시작 `{ type: ROULETTE \| ROCK_PAPER_SCISSORS, participantUserIds, visitorRule: WINNER \| LOSER }` | GAME-01 |
 | `GET` | `/api/workspaces/{workspaceId}/minigames/current` | 진행 중인 게임 (없으면 `game: null`) | GAME-05 |
 | `GET` | `/api/workspaces/{workspaceId}/minigames` | 끝나거나 중단된 게임 이력 | GAME-06 |
@@ -506,7 +506,7 @@ src/main/java/com/mockdata/zipfit/
 
 ### 구현 예정
 
-- 매물 검색 링크의 사이트별 가격·면적·방 구조 파라미터 (PRD Q6): 확인 전이라 네이버 부동산은 지도 위치만, 직방은 지도 메인으로 연결하고 나머지 조건은 `excludedConditions`로 안내한다. 확인되면 `listinglink/ListingSites`에 반영한다.
+- 매물 검색 링크의 사이트별 가격·면적·방 구조 파라미터 (PRD Q6): 네이버 부동산과 다방은 위치·보증금·월세·방 구조·면적을 모두 주소로 받는다. 직방은 주소로 위치만 받고 가격 필터를 무시해서(2026-12 확인) 다방으로 바꿨다. 사이트가 못 받는 조건은 `excludedConditions`로 안내한다.
 - 편의시설 조건 제안(REC-03): 후보 주변 시설 정보(지도 API)를 백엔드가 아직 조회하지 않아 경사·차량 제안만 한다.
 - 웹 푸시 실제 발송(P2): 구독 저장까지만 하고 발송은 로그만 남긴다(`LoggingWebPushSender`). VAPID 키 발급 후 구현한다.
 
@@ -581,7 +581,7 @@ spring:
 
 ### 1. 매물 데이터 — 크롤링 금지
 
-- 네이버부동산·직방 등의 **상세 매물 데이터를 수집·저장하지 않는다**(NFR-012). 후보지 조건을 조합한 **검색결과 페이지 딥링크만 생성**한다(LINK-01).
+- 네이버부동산·다방 등의 **상세 매물 데이터를 수집·저장하지 않는다**(NFR-012). 후보지 조건을 조합한 **검색결과 페이지 딥링크만 생성**한다(LINK-01).
 - `land.naver.com`은 `robots.txt`로 전면 차단되어 있다.
 
 ### 2. 상용 거리뷰 — 분석 금지, 표시만 허용
