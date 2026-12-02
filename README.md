@@ -304,7 +304,7 @@ src/main/java/com/mockdata/zipfit/
 
 ## API 개요
 
-> 경로·메서드는 [`API명세서.md`](./API명세서.md)(노션 미러)를 따르고, 동작이 [`기능명세서.md`](./기능명세서.md)·[`PRD.md`](./PRD.md)와 다르면 기능명세서·PRD를 따른다. 다른 점은 아래 "API명세서와 다른 점"에 모은다.
+> 경로·메서드는 [`API명세서.md`](./API명세서.md)(노션 미러)를 따르고, 동작이 [`기능명세서.md`](./기능명세서.md)·[`PRD.md`](./PRD.md)와 다르면 기능명세서·PRD를 따른다. 저장소 미러는 2026-12-03에 구현 기준으로 고쳤고, 노션 원본과 다른 점은 아래 "노션 API명세서와 다른 점"에 모은다.
 
 ### 공통 규약
 
@@ -381,7 +381,7 @@ src/main/java/com/mockdata/zipfit/
 | `GET` | `/api/workspaces/{workspaceId}/messages?before=&after=&size=` | 대화 기록 (시간순, 기본 50·최대 100개) | CHAT-02 |
 | `WS` | `/ws/workspaces?workspaceId=&token=` | Workspace 소켓: 채팅과 실시간 동기화 | CHAT-01 |
 | `POST` | `/api/workspaces/{workspaceId}/recommendations` | AI 분석 요청 → 202 (대화 없음·분석 중이면 409) | REC-01 |
-| `GET` | `/api/workspaces/{workspaceId}/recommendations` | 최근 분석 상태 + 최근 완료된 분석의 추천 위치 (`addedAsCandidate` 포함) | REC-02 |
+| `GET` | `/api/workspaces/{workspaceId}/recommendations` | 최근 분석 상태 + 최근 완료된 분석의 추천 위치 (`addedAsCandidate`, 범위 반경 `radiusMeters` 포함). 직전 완료 분석의 추출 조건 `previousConditions`(첫 분석이면 null) | REC-02 |
 | `POST` | `/api/workspaces/{workspaceId}/candidates` | 추천 위치를 후보지로 추가 `{ recommendationId }`, 입지 정보 산출 | CAND-01, LOC-01·02 |
 | `GET` | `/api/workspaces/{workspaceId}/candidates` | 후보지 목록 (입지 정보·투표 집계 요약) | CAND-02 |
 | `GET` | `/api/candidates/{candidateId}` | 후보지 상세 (입지 정보) | CAND-02, LOC-03 |
@@ -397,7 +397,7 @@ src/main/java/com/mockdata/zipfit/
 | `POST` | `/api/workspaces/{workspaceId}/condition` | 조건 확정 (Workspace당 1건) | COND-01 |
 | `PUT` | `/api/workspaces/{workspaceId}/condition` | 확정 조건 수정 (화면 값 전체, 마지막 수정자 기록) | COND-03 |
 | `GET` | `/api/workspaces/{workspaceId}/listing-links?candidateId=` | 매물 검색 링크 (사이트별 url, 반영·제외한 조건) | LINK-01·02 |
-| `GET` | `/api/workspaces/{workspaceId}/rent-deals?latitude=&longitude=&radiusMeters=500` | 추천 범위(원) 안 최근 6개월 전월세 실거래가(연립다세대·오피스텔, 지번 위치)와 네이버 부동산·다방 링크. 각 거래에 그룹 조건(확정 조건, 없으면 분석 초안) 범위 안인지 `matchesCondition`. 키가 없으면 `available: false`와 링크만 | REC-02, LINK-01 |
+| `GET` | `/api/workspaces/{workspaceId}/rent-deals?latitude=&longitude=&radiusMeters=500` | 추천 범위(원) 안 최근 6개월 전월세 실거래가(연립다세대·오피스텔, 지번 위치)와 네이버 부동산·다방 링크. 각 거래에 그룹 조건(확정 조건, 없으면 분석 초안) 범위 안인지 `matchesCondition`. 지번이 없는 단독·다가구는 법정동 단위 통계 `dongStats`(동 중심 좌표, 계약·전세·조건 맞는 수, 월세 전체와 원룸(33㎡ 이하) 보증금·월세 중간값). 키가 없으면 `available: false`와 링크만 | REC-02, LINK-01 |
 | `POST` | `/api/workspaces/{workspaceId}/minigames` | 미니게임 시작 `{ type: ROULETTE \| ROCK_PAPER_SCISSORS, participantUserIds, visitorRule: WINNER \| LOSER }` | GAME-01 |
 | `GET` | `/api/workspaces/{workspaceId}/minigames/current` | 진행 중인 게임 (없으면 `game: null`) | GAME-05 |
 | `GET` | `/api/workspaces/{workspaceId}/minigames` | 끝나거나 중단된 게임 이력 | GAME-06 |
@@ -510,11 +510,11 @@ src/main/java/com/mockdata/zipfit/
 - 편의시설 조건 제안(REC-03): 후보 주변 시설 정보(지도 API)를 백엔드가 아직 조회하지 않아 경사·차량 제안만 한다.
 - 웹 푸시 실제 발송(P2): 구독 저장까지만 하고 발송은 로그만 남긴다(`LoggingWebPushSender`). VAPID 키 발급 후 구현한다.
 
-### API명세서와 다른 점
+### 노션 API명세서와 다른 점
 
-기능명세서·PRD를 따른 부분이다. 노션 API명세서도 맞춰 고쳐야 한다.
+기능명세서·PRD를 따른 부분이다. 저장소의 [`API명세서.md`](./API명세서.md)는 2026-12-03에 구현 기준으로 고쳤고, 노션 원본에는 아래 내용을 반영해야 한다.
 
-| API | API명세서 | 구현 (근거) |
+| API | 노션 API명세서 | 구현 (근거) |
 |---|---|---|
 | 카카오 로그인 `POST /api/auth/kakao` | 없는 회원은 자동 생성, 이메일 미동의 시 403 | 동의·닉네임을 받은 뒤 가입(`SIGNUP_REQUIRED` → `/signup/social`), 이메일은 선택 (기능명세서 AUTH-02, 7장 #3) |
 | 회원가입 `POST /api/auth/signup` | 이메일·비밀번호·닉네임 | 개인정보 동의 `privacyAgreed`도 받는다 (AUTH-01, COM-07) |
@@ -737,7 +737,7 @@ docs: README를 기능명세서 v0.9 기준으로 갱신
 |---|---|---|
 | PRD | 문제 정의, 목표, 성공 지표, 요구사항(FR/NFR), 릴리스 범위, 리스크 | [`PRD.md`](./PRD.md) (로컬) · [Notion](https://app.notion.com/p/3ffb90513fa081478a30fd5e21aa6743) (원본) |
 | 기능명세서 | 기능 ID별 CRUD·액터·입력·처리·예외 상세 | [`기능명세서.md`](./기능명세서.md) (로컬) · [Notion](https://app.notion.com/p/3ffb90513fa08135b7d9e3e1e0cbe012) (원본) |
-| API 명세서 | 엔드포인트 설명 (노션 미러, 2026-11-01 기준) | [`API명세서.md`](./API명세서.md). 실제 구현은 이 README의 [API 개요](#api-개요)가 기준 |
+| API 명세서 | 엔드포인트 설명 (노션 미러, 2026-12-03 구현 기준으로 갱신) | [`API명세서.md`](./API명세서.md). 실제 구현은 이 README의 [API 개요](#api-개요)가 기준 |
 | 배포 | EC2·RDS·도메인·자동 배포·DB 백업 | [`deploy/README.md`](./deploy/README.md) |
 | 프론트 진행현황 | 백엔드 기능별 프론트 화면 연결 현황 | [`백엔드_진행현황_프론트요청사항.md`](./백엔드_진행현황_프론트요청사항.md) |
 | 화면 설계 / 기술 설계 문서 / ERD | - | TBD |
