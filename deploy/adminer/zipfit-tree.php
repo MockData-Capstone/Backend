@@ -43,7 +43,7 @@ class ZipfitTree extends Adminer\Plugin {
 		$columns = $this->columns();
 		$current = (string) ($_GET['select'] ?? $_GET['edit'] ?? '');
 		echo "<div id='zt'>\n";
-		echo "<input id='zt-filter' type='search' placeholder='테이블 · 컬럼 검색' autocomplete='off'>\n";
+		echo "<input id='zt-filter' type='search' placeholder='테이블이나 컬럼 이름으로 찾기' autocomplete='off'>\n";
 		echo "<div class='zt-db'><span class='zt-ico zt-ico-db'></span>" . Adminer\h(Adminer\DB) . " <small>" . count($tables) . "개 테이블</small></div>\n";
 		// id='tables'는 쓰지 않는다: 테마(pepa-linha)가 그 id를 절대 위치·오른쪽 정렬로 꾸며서 트리가 깨진다.
 		echo "<ul class='zt-tables'>\n";
@@ -125,9 +125,9 @@ JS
 #zt b.zt-pk { background: #e8d27a; color: #4a3b00; }
 #zt b.zt-fk { background: #bcd6f5; color: #0f3768; }
 #zt b.zt-nn { background: #e9ecea; color: #555; }
-.zt-tip { margin: 14px 0 6px; padding: 10px 16px; max-width: 1100px; white-space: normal; background: #fff; border: 1px solid #dfe5e1; border-left: 4px solid #2e8b5f; border-radius: 8px; line-height: 1.9; font-size: 14px; }
-.zt-tip span { display: inline-block; margin-right: 1.4em; }
-.zt-tip b { color: #1d4d37; margin-right: .3em; }
+.zt-tip { margin: 14px 0 6px; padding: 10px 16px; max-width: 900px; white-space: normal; background: #fff; border: 1px solid #dfe5e1; border-left: 4px solid #2e8b5f; border-radius: 8px; line-height: 1.7; font-size: 14px; }
+.zt-tip p { margin: 2px 0; }
+.zt-tip b { color: #1d4d37; }
 /* 팀 계정(zipfit_team)으로는 어차피 안 되는 구조 변경·관리 버튼은 숨긴다 (구조는 코드가 관리) */
 #menu a[href*="create="], #content a[href*="create="], #content a[href*="&indexes="], #content a[href*="&foreign="], #content a[href*="&trigger="],
 #content input[name="truncate"], #content input[name="drop"], #content input[name="optimize"], #content input[name="check"],
@@ -141,11 +141,11 @@ document.addEventListener('DOMContentLoaded', function () {
 	// 데이터 화면 위쪽에 편집 방법 안내
 	const tip = document.createElement('div');
 	tip.className = 'zt-tip';
-	tip.innerHTML = '<span><b>바로 수정</b>값 더블클릭 → 고친 뒤 [저장]</span>'
-		+ '<span><b>여러 행</b>왼쪽 체크 → 아래 [편집] · [복제] · [삭제]</span>'
-		+ '<span><b>추가</b>위쪽 [항목 만들기] · CSV는 아래 [가져 오기]</span>'
-		+ '<span><b>내려받기</b>아래 [내보내기] (CSV · JSON)</span>'
-		+ '<span><b>찾기</b>위쪽 [검색]에 조건 입력</span>';
+	tip.innerHTML = '<p>값을 <b>더블클릭</b>하면 그 자리에서 고칠 수 있어요. 고친 뒤 아래 [저장]을 눌러 주세요.</p>'
+		+ '<p>여러 행을 한 번에 바꾸려면 왼쪽에서 체크한 뒤 아래 [편집], [복제], [삭제] 중 하나를 눌러요.</p>'
+		+ '<p>새 행은 위쪽 [항목 만들기]로 추가하고, CSV 파일로 여러 행을 넣을 때는 아래 [가져 오기]를 써요.'
+		+ ' 지금 보이는 데이터는 아래 [내보내기]로 CSV나 JSON 파일로 받을 수 있어요.</p>'
+		+ '<p>조건으로 찾고 싶으면 위쪽 [검색]을 펼쳐서 입력하면 돼요.</p>';
 	const form = grid.closest('form');
 	form.parentNode.insertBefore(tip, form);
 	// 더블클릭을 Adminer의 Ctrl+클릭(값 바로 수정)으로 넘긴다
