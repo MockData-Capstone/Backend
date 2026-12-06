@@ -76,7 +76,7 @@
 | **5. 투표** | `VOTE-01~03` | 후보지별 찬성/반대 1표(변경 가능), 멤버별 기록·집계, "의견 갈림" 표시 | P0 |
 | **6. 조건 확정·매물 연동** | `COND-01~03`, `LINK-01~02` | LLM 추출 조건을 초기값으로 조건 확정(Workspace당 1건), 네이버부동산·다방 검색결과 **딥링크 생성**(크롤링 없음) | P0 |
 | **7. 실시간 투어** | `TOUR-01~06·10·11`, `SIG-01~05·07` | 그룹 멤버 누구나 볼 후보지를 골라 시작 → 모바일 웹 송출(지금 호스트, 다른 참여자에게 넘기기 가능) → P2P 우선, 불가 시 TURN 중계, 참여자 모두 목소리 연결 → 끊김 시 자동 재연결·재참여. **최대 6인**(4인부터 검증), **10분 이상 끊김 없이 유지** | P0 (이력 조회는 P1) |
-| | `GAME-01~06`, `SIG-06` | 미니게임. 2026-12-07부터 화면에서 쓰지 않는다(서버 API는 발표 뒤 삭제) | 사용 안 함 |
+| | `GAME-01~06`, `SIG-06` | 미니게임. 2026-12-07부터 화면에서 새로 시작하지 않는다(지난 결과 화면과 서버 API는 남아 있고 발표 뒤 삭제) | 사용 안 함 |
 | | `TOUR-07~09` | 투어 녹화: **투어 시작 때 자동 녹화**(참여자는 참여할 때 동의, 참여자 목소리 포함), 다시보기 때 그 집보기 대화 표시, 녹화 중 표시, **AES-256-GCM 암호화 저장**, 그룹 멤버만 다시 보기, **30일 뒤 자동 삭제** | P1 |
 | **공통. 알림** | `NOTI-01~05` | 새 멤버 입장·새 메시지·AI 분석 완료·투표·투어 시작 — 앱 내 알림(P1) → 알림함 → 웹 푸시(P2) | P1 (웹 푸시는 P2) |
 
@@ -421,7 +421,7 @@ src/main/java/com/mockdata/zipfit/
 | `PUT` | `/api/recordings/{recordingId}/segments/{segmentNo}/chunks/{seq}` | 녹화 조각 올리기 (그 구간을 연 사람, `application/octet-stream`, 구간마다 0부터 순서대로, 조각 10MB, 닫힌 뒤 2분까지 받음) → `{ chunkCount, sizeBytes }` | TOUR-07 |
 | `GET` | `/api/workspaces/{workspaceId}/recordings` | 다시 볼 수 있는 녹화 (최신순, 그룹 멤버, 구간 목록 `segments` 포함. 구간 `endedAt`은 닫힌 시각과 마지막 조각을 받은 시각 중 이른 쪽. 본 후보지 `candidate: { candidateId, name }`, 후보지 없이 시작했으면 `null`) | TOUR-08 |
 | `POST` | `/api/recordings/{recordingId}/tickets` | 재생 티켓 (그룹 멤버) → `{ ticket, expiresAt }`. 녹화 1건·받은 회원에 묶이고 30분 동안 여러 번 쓴다 | TOUR-08 |
-| `GET` | `/api/recordings/{recordingId}/messages` | 다시보기 대화 (그룹 멤버, 끝난 녹화만). 녹화한 집보기에서 보낸 메시지를 시간순으로 → `{ items: [{ messageId, sender, content, deleted, createdAt, offsetMs }] }`. `offsetMs`는 녹화 시작부터 보낸 시각까지(밀리초, 음수면 녹화 시작 전), 구간이 여러 개여도 이어서 센다 | TOUR-08 |
+| `GET` | `/api/recordings/{recordingId}/messages` | 다시보기 대화 (그룹 멤버, 끝난 녹화만). 녹화한 집보기에서 보낸 메시지를 시간순으로 → `{ items: [{ messageId, sender, content, deleted, createdAt, offsetMs }] }`. `offsetMs`는 녹화 시작 시각(투어 시작 시각과 같다)부터 보낸 시각까지(밀리초), 구간이 여러 개여도 이어서 센다 | TOUR-08 |
 | `GET` | `/api/recordings/{recordingId}/segments/{segmentNo}/video?ticket=` | 구간 영상 (로그인 토큰 대신 티켓, `Range` 한 범위면 206, 범위가 틀리면 416, `Cache-Control: no-store`) | TOUR-08 |
 | `DELETE` | `/api/recordings/{recordingId}` | 녹화 삭제 (녹화를 시작한 집보기 호스트·동의한 참여자·그룹 호스트, 녹화 중에는 불가. 조각·구간·동의 기록을 함께 지운다) | TOUR-09 |
 | `WS` | `/ws/signaling?tourId=&token=` | WebRTC 시그널링, 호스트 넘기기 알림, 캠·마이크 상태 | SIG-01~05, SIG-07, TOUR-11 |
