@@ -99,8 +99,9 @@ public enum ErrorCode {
 	TOUR_NOT_IN_PROGRESS(HttpStatus.CONFLICT, "이미 종료된 투어입니다."),
 	TOUR_FULL(HttpStatus.CONFLICT, "투어 인원이 가득 찼습니다."),
 	NOT_TOUR_PARTICIPANT(HttpStatus.FORBIDDEN, "투어 참여자가 아닙니다."),
-	ONLY_VISITOR_ALLOWED(HttpStatus.FORBIDDEN, "방문자만 할 수 있습니다."),
-	VISITOR_CANNOT_LEAVE(HttpStatus.CONFLICT, "방문자는 나가기 대신 투어 종료를 이용해주세요."),
+	/** 이름은 호스트 넘기기(TOUR-11) 전의 이름이다. 지금 호스트만 할 수 있는 요청에 쓴다. */
+	ONLY_VISITOR_ALLOWED(HttpStatus.FORBIDDEN, "호스트만 할 수 있습니다."),
+	VISITOR_CANNOT_LEAVE(HttpStatus.CONFLICT, "호스트는 나가기 대신 투어 종료를 이용해주세요."),
 	HOST_HANDOFF_TARGET_UNAVAILABLE(HttpStatus.CONFLICT, "지금 연결된 다른 참여자에게만 호스트를 넘길 수 있습니다."),
 	NO_HOST_HANDOFF_REQUEST(HttpStatus.CONFLICT, "받은 호스트 넘기기 요청이 없거나 시간이 지났습니다."),
 
@@ -111,12 +112,12 @@ public enum ErrorCode {
 	RECORDING_RANGE_NOT_SATISFIABLE(HttpStatus.REQUESTED_RANGE_NOT_SATISFIABLE, "요청한 영상 범위가 올바르지 않습니다."),
 	RECORDING_NOT_ACTIVE(HttpStatus.CONFLICT, "진행 중인 녹화가 아닙니다."),
 	RECORDING_CONSENT_REQUIRED(HttpStatus.CONFLICT, "녹화 중인 집보기입니다. 녹화에 동의해야 참여할 수 있습니다."),
-	ONLY_RECORDER_ALLOWED(HttpStatus.FORBIDDEN, "녹화를 시작한 방문자만 영상을 올릴 수 있습니다."),
+	ONLY_RECORDER_ALLOWED(HttpStatus.FORBIDDEN, "녹화를 시작한 호스트만 영상을 올릴 수 있습니다."),
 	RECORDING_CHUNK_OUT_OF_ORDER(HttpStatus.CONFLICT, "녹화 조각 순서가 맞지 않습니다."),
 	RECORDING_CHUNK_TOO_LARGE(HttpStatus.BAD_REQUEST, "녹화 조각은 10MB 이하만 올릴 수 있습니다."),
 	RECORDING_TOO_LARGE(HttpStatus.CONFLICT, "녹화 영상이 최대 크기를 넘어 녹화를 끝냈습니다."),
 	RECORDING_IN_PROGRESS(HttpStatus.CONFLICT, "녹화를 멈춘 뒤에 삭제할 수 있습니다."),
-	RECORDING_DELETE_FORBIDDEN(HttpStatus.FORBIDDEN, "녹화한 방문자, 녹화에 동의한 참여자, 호스트만 삭제할 수 있습니다."),
+	RECORDING_DELETE_FORBIDDEN(HttpStatus.FORBIDDEN, "녹화한 집보기 호스트, 녹화에 동의한 참여자, 그룹 호스트만 삭제할 수 있습니다."),
 
 	// NOTI 알림
 	NOTIFICATION_NOT_FOUND(HttpStatus.NOT_FOUND, "알림을 찾을 수 없습니다."),

@@ -303,7 +303,7 @@ public class RecordingService {
 		return vault.decrypt(video.storageKey(), video.segmentNo(), seq, stored);
 	}
 
-	/** TOUR-09 녹화한 방문자, 녹화에 동의한 참여자, 호스트가 지운다. 끝나기 전에는 지울 수 없다(먼저 멈춘다). */
+	/** TOUR-09 녹화를 시작한 집보기 호스트, 녹화에 동의한 참여자, 그룹 호스트가 지운다. 끝나기 전에는 지울 수 없다(먼저 멈춘다). */
 	@Transactional
 	public void delete(Long recordingId, Long userId) {
 		TourRecording recording = recordingRepository.findForUpdate(recordingId)
