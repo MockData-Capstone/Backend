@@ -33,6 +33,10 @@ public interface ChatMessageRepository extends JpaRepository<ChatMessage, Long> 
 
 	boolean existsByWorkspaceId(Long workspaceId);
 
+	/** 그 집보기에서 보낸 메시지를 오래된 것부터 */
+	@EntityGraph(attributePaths = "sender")
+	List<ChatMessage> findByTourIdOrderByIdAsc(Long tourId);
+
 	/** 집보기 대화 수 (탈퇴한 회원의 메시지 제외) */
 	long countByTourIdAndDeletedFalse(Long tourId);
 

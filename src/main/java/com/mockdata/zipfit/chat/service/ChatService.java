@@ -124,6 +124,12 @@ public class ChatService {
 		return toPage(page, hasNext, hasNext ? page.getFirst().getId() : null);
 	}
 
+	/** 다시보기 대화(TOUR-08): 그 집보기에서 보낸 메시지를 오래된 것부터. 탈퇴한 회원의 메시지는 내용 없이 deleted로 담는다. */
+	@Transactional(readOnly = true)
+	public List<ChatMessageResponse> getTourMessages(Long tourId) {
+		return toResponses(messageRepository.findByTourIdOrderByIdAsc(tourId));
+	}
+
 	/** 집보기가 끝날 때 알림(NOTI-01)에 쓸 집보기 대화 수. 탈퇴한 회원의 메시지는 세지 않는다. */
 	@Transactional(readOnly = true)
 	public long countTourMessages(Long tourId) {

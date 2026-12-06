@@ -8,6 +8,7 @@ import com.mockdata.zipfit.tour.dto.RecordingRequests;
 import com.mockdata.zipfit.tour.dto.RecordingRequests.ChunkResult;
 import com.mockdata.zipfit.tour.dto.RecordingRequests.SegmentResult;
 import com.mockdata.zipfit.tour.dto.RecordingRequests.TicketResult;
+import com.mockdata.zipfit.tour.dto.RecordingMessageResponse;
 import com.mockdata.zipfit.tour.dto.RecordingResponse;
 import com.mockdata.zipfit.tour.service.RecordingService;
 import com.mockdata.zipfit.tour.service.RecordingService.SegmentVideo;
@@ -63,6 +64,12 @@ public class RecordingController {
 	@GetMapping("/api/workspaces/{workspaceId}/recordings")
 	public ListResponse<RecordingResponse> list(@CurrentUser Long userId, @PathVariable Long workspaceId) {
 		return new ListResponse<>(recordingService.list(workspaceId, userId));
+	}
+
+	/** TOUR-08 다시보기 대화 (그룹 멤버). 그 집보기에서 보낸 메시지를 녹화 시작부터 지난 시간과 함께 시간순으로. 끝난 녹화만 본다. */
+	@GetMapping("/api/recordings/{recordingId}/messages")
+	public ListResponse<RecordingMessageResponse> messages(@CurrentUser Long userId, @PathVariable Long recordingId) {
+		return new ListResponse<>(recordingService.getMessages(recordingId, userId));
 	}
 
 	/** TOUR-08 재생 티켓 받기 (그룹 멤버). 끝난 녹화만 받는다. */
