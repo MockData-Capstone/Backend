@@ -239,6 +239,37 @@ class WorkspaceIntegrationTest extends AuthTestSupport {
 	}
 
 	@Test
+	@DisplayName("MEM-07 멤버 프로필은 같은 Workspace 멤버만 보고, 속한 그룹은 함께 속한 곳만 보인다")
+	void memberProfile() throws Exception {
+		String host = signupLocal("host@zipfit.com", "password1", "호스트").accessToken();
+		String guest = signupLocal("guest@zipfit.com", "password1", "손님").accessToken();
+		String outsider = signupLocal("out@zipfit.com", "password1", "외부인").accessToken();
+		Long shared = createWorkspace(host, "같이쓰는방");
+		Long hostOnly = createWorkspace(host, "호스트혼자방");
+		join(guest, issueInvitation(host, shared));
+		Long hostId = userIdOf("host@zipfit.com");
+		Long outsiderId = userIdOf("out@zipfit.com");
+
+		mockMvc.perform(bearer(get("/api/workspaces/%d/members/%d/profile".formatted(shared, hostId)), guest))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.userId").value(hostId))
+			.andExpect(jsonPath("$.nickname").value("호스트"))
+			.andExpect(jsonPath("$.role").value("HOST"))
+			.andExpect(jsonPath("$.signedUpAt").exists())
+			.andExpect(jsonPath("$.joinedAt").exists())
+			.andExpect(jsonPath("$.sharedWorkspaces.length()").value(1))
+			.andExpect(jsonPath("$.sharedWorkspaces[0].id").value(shared))
+			.andExpect(jsonPath("$.sharedWorkspaces[0].name").value("같이쓰는방"));
+		assertThat(hostOnly).isNotNull();
+
+		mockMvc.perform(bearer(get("/api/workspaces/%d/members/%d/profile".formatted(shared, hostId)), outsider))
+			.andExpect(status().isForbidden());
+		mockMvc.perform(bearer(get("/api/workspaces/%d/members/%d/profile".formatted(shared, outsiderId)), guest))
+			.andExpect(status().isNotFound())
+			.andExpect(jsonPath("$.code").value(ErrorCode.MEMBER_NOT_FOUND.name()));
+	}
+
+	@Test
 	@DisplayName("MEM-06 멤버는 나갈 수 있고, 호스트는 위임 후에만, 혼자면 삭제로 안내한다")
 	void leave() throws Exception {
 		String host = signupLocal("host@zipfit.com", "password1", "호스트").accessToken();

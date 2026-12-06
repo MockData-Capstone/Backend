@@ -45,6 +45,7 @@ bash deploy/backup-db.sh                # 지금 바로 한 번 덤프
 journalctl -u zipfit-db-backup -n 20    # 기록
 ```
 덤프는 서버 디스크에 있으므로 EC2를 지우면 같이 사라진다. RDS 자동 백업·스냅샷과 함께 쓰는 보조 수단이다.
+투어 녹화 조각(`recording_chunk`)은 커서 덤프에서 내용을 뺀다(표 정의는 남는다). 덤프로 되살리면 녹화 목록은 남지만 영상은 "영상이 없음"(`RECORDING_VIDEO_MISSING`)이 된다. 영상까지 되살려야 하면 RDS 스냅샷을 쓴다.
 
 **덤프에서 되살리기**: 백엔드를 멈추고, 관리자 계정으로 DB를 비운 뒤 `zipfit` 계정으로 넣는다.
 ```bash

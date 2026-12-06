@@ -1,11 +1,11 @@
 package com.mockdata.zipfit.tour.service;
 
+import com.mockdata.zipfit.candidate.entity.Candidate;
+import com.mockdata.zipfit.candidate.service.CandidateService;
 import com.mockdata.zipfit.common.event.WorkspaceDeletingEvent;
 import com.mockdata.zipfit.common.event.WorkspaceEvent;
 import com.mockdata.zipfit.common.exception.BusinessException;
 import com.mockdata.zipfit.common.exception.ErrorCode;
-import com.mockdata.zipfit.minigame.entity.MiniGame;
-import com.mockdata.zipfit.minigame.service.MiniGameService;
 import com.mockdata.zipfit.tour.dto.IceServersResponse;
 import com.mockdata.zipfit.tour.dto.TourHistoryResponse;
 import com.mockdata.zipfit.tour.dto.TourJoinResponse;
@@ -47,8 +47,8 @@ public class TourService {
 
 	private final TourSessionRepository tourRepository;
 	private final TourParticipantRepository participantRepository;
-	private final MiniGameService gameService;
 	private final WorkspaceAccess workspaceAccess;
+	private final CandidateService candidateService;
 	private final IceServerIssuer iceServerIssuer;
 	private final RecordingService recordingService;
 	private final ApplicationEventPublisher eventPublisher;
@@ -58,8 +58,8 @@ public class TourService {
 	public TourService(
 		TourSessionRepository tourRepository,
 		TourParticipantRepository participantRepository,
-		MiniGameService gameService,
 		WorkspaceAccess workspaceAccess,
+		CandidateService candidateService,
 		IceServerIssuer iceServerIssuer,
 		RecordingService recordingService,
 		ApplicationEventPublisher eventPublisher,
@@ -68,8 +68,8 @@ public class TourService {
 	) {
 		this.tourRepository = tourRepository;
 		this.participantRepository = participantRepository;
-		this.gameService = gameService;
 		this.workspaceAccess = workspaceAccess;
+		this.candidateService = candidateService;
 		this.iceServerIssuer = iceServerIssuer;
 		this.recordingService = recordingService;
 		this.eventPublisher = eventPublisher;
@@ -78,30 +78,29 @@ public class TourService {
 	}
 
 	/**
-	 * TOUR-01 가장 최근에 확정된 미니게임의 방문자만 시작할 수 있다. 진행 중인 투어는 Workspace당 1개다(제안).
-	 * 시작하면 멤버에게 알린다.
+	 * TOUR-01·10 그룹 멤버면 누구나 시작하고, 시작한 멤버가 방문자다. 진행 중인 투어는 Workspace당 1개이고,
+	 * 끝난 뒤에는 다시 시작할 수 있다. 시작하면 멤버에게 알린다.
+	 *
+	 * @param candidateId 볼 후보지 (없으면 null). 후보지가 지워져도 남도록 ID와 시작 시점 이름을 저장한다
 	 */
 	@Transactional
-	public TourJoinResponse start(Long workspaceId, Long userId) {
+	public TourJoinResponse start(Long workspaceId, Long userId, Long candidateId) {
 		WorkspaceMember member = workspaceAccess.requireMember(workspaceId, userId);
-		MiniGame game = gameService.findLatestFinished(workspaceId)
-			.filter(g -> userId.equals(g.getVisitorUserId()))
-			.orElseThrow(() -> new BusinessException(ErrorCode.NOT_SELECTED_VISITOR));
+		Candidate candidate = candidateId == null ? null : candidateService.findInWorkspace(workspaceId, candidateId);
 		if (tourRepository.findFirstByWorkspaceIdAndStatus(workspaceId, TourStatus.IN_PROGRESS).isPresent()) {
 			throw new BusinessException(ErrorCode.TOUR_IN_PROGRESS);
-		}
-		if (tourRepository.existsByGameId(game.getId())) {
-			throw new BusinessException(ErrorCode.TOUR_ALREADY_HELD);
 		}
 		TourSession tour;
 		try {
 			tour = tourRepository.saveAndFlush(
-				new TourSession(member.getWorkspace(), game.getId(), userId, member.getUser().getNickname()));
+				new TourSession(member.getWorkspace(), userId, member.getUser().getNickname(),
+					candidate == null ? null : candidate.getId(), candidate == null ? null : candidate.getName()));
 		} catch (DataIntegrityViolationException e) {
 			throw new BusinessException(ErrorCode.TOUR_IN_PROGRESS);
 		}
 		participantRepository.save(new TourParticipant(tour, userId, member.getUser().getNickname(), TourRole.VISITOR,
 			Instant.now()));
+		recordingService.startForTour(tour, userId, member.getUser().getNickname());
 		TourResponse response = toResponse(tour);
 		eventPublisher.publishEvent(new WorkspaceEvent(workspaceId, TOUR_STARTED, response));
 		return joinResponse(response, userId);
@@ -193,7 +192,8 @@ public class TourService {
 	public List<TourHistoryResponse> getHistory(Long workspaceId, Long userId) {
 		workspaceAccess.requireMember(workspaceId, userId);
 		return tourRepository.findAllByWorkspaceIdAndStatusOrderByIdDesc(workspaceId, TourStatus.ENDED).stream()
-			.map(t -> new TourHistoryResponse(t.getId(), visitorOf(t), t.getStartedAt(), t.getEndedAt(), t.getEndReason()))
+			.map(t -> new TourHistoryResponse(t.getId(), visitorOf(t), candidateOf(t), t.getStartedAt(), t.getEndedAt(),
+				t.getEndReason()))
 			.toList();
 	}
 
@@ -227,9 +227,6 @@ public class TourService {
 		tourRepository.findForUpdate(tourId).filter(TourSession::isInProgress).ifPresent(tour ->
 			participantRepository.findByTourIdAndUserId(tourId, userId).filter(TourParticipant::isActive).ifPresent(p -> {
 				p.changeState(state);
-				if (state == ConnectionState.DISCONNECTED) {
-					recordingService.recheckPending(tourId);
-				}
 				if (tour.isVisitor(userId)) {
 					if (state == ConnectionState.DISCONNECTED) {
 						tour.visitorDisconnected(Instant.now());
@@ -292,8 +289,8 @@ public class TourService {
 		tourRepository.deleteAllByWorkspaceId(event.workspaceId());
 	}
 
+	/** 화면을 새로 열어 다시 들어와도 녹화는 이어진다. 새 화면이 다음 녹화 구간을 연다 (TOUR-07). */
 	private TourJoinResponse rejoinVisitor(TourSession tour, Long userId) {
-		recordingService.finishOnVisitorRejoin(tour.getId());
 		participantRepository.findByTourIdAndUserId(tour.getId(), userId).ifPresent(p -> p.rejoin(Instant.now()));
 		tour.visitorReturned();
 		participantRepository.flush();
@@ -335,6 +332,7 @@ public class TourService {
 			tour.getId(),
 			tour.getWorkspace().getId(),
 			tour.getGameId(),
+			candidateOf(tour),
 			tour.getStatus(),
 			visitorOf(tour),
 			visitorConnected,
@@ -347,11 +345,17 @@ public class TourService {
 			tour.getStartedAt(),
 			tour.getEndedAt(),
 			tour.getEndReason(),
-			recordingService.findActive(tour.getId()).orElse(null)
+			recordingService.findActive(tour.getId()).orElse(null),
+			tour.isInProgress() && recordingService.isSkipped(tour.getId())
 		);
 	}
 
 	private static TourResponse.Visitor visitorOf(TourSession tour) {
 		return new TourResponse.Visitor(tour.getVisitorUserId(), tour.getVisitorNickname());
+	}
+
+	private static TourResponse.TourCandidate candidateOf(TourSession tour) {
+		return tour.getCandidateId() == null ? null
+			: new TourResponse.TourCandidate(tour.getCandidateId(), tour.getCandidateName());
 	}
 }

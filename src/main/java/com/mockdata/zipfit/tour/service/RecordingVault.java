@@ -1,7 +1,6 @@
 package com.mockdata.zipfit.tour.service;
 
 import java.io.IOException;
-import java.io.OutputStream;
 import java.io.UncheckedIOException;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
@@ -25,10 +24,13 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
 /**
- * 녹화 조각을 AES-256-GCM으로 암호화해 디스크에 둔다 (TOUR-07).
- * 파일은 {recording.dir}/{storageKey}/{순번}.bin 이고 [IV 12바이트][암호문+인증 태그] 순서다.
- * 순번과 storageKey를 AAD로 넣어 조각을 다른 녹화나 다른 순서로 바꿔 끼우면 복호화가 실패한다.
- * 이 폴더는 /uploads처럼 공개로 서빙하지 않고, 영상은 권한을 확인한 API로만 복호화해 내보낸다.
+ * 녹화 조각을 AES-256-GCM으로 암호화한다 (TOUR-07). 암호문은 [IV 12바이트][암호문+인증 태그] 순서다.
+ * <ul>
+ *   <li>DB 조각(recording_chunk): AAD는 storageKey:구간 번호:순번. 구간마다 순번이 0부터라 구간 번호도 넣어야
+ *       다른 구간의 같은 순번 조각과 바꿔 끼웠을 때 복호화가 실패한다.</li>
+ *   <li>옛 디스크 조각: {recording.dir}/{storageKey}/{순번}.bin, AAD는 storageKey:순번. DB 저장 전에 만든 녹화를 읽는다.</li>
+ * </ul>
+ * 영상은 권한을 확인한 API로만 복호화해 내보낸다.
  */
 @Slf4j
 @Component
@@ -70,28 +72,45 @@ public class RecordingVault {
 		}
 	}
 
-	public void write(String storageKey, int seq, byte[] plain) {
+	/** DB에 넣을 조각을 암호화한다. */
+	public byte[] encrypt(String storageKey, int segmentNo, int seq, byte[] plain) {
 		byte[] iv = new byte[IV_BYTES];
 		random.nextBytes(iv);
-		byte[] encrypted;
 		try {
 			Cipher cipher = Cipher.getInstance(TRANSFORMATION);
 			cipher.init(Cipher.ENCRYPT_MODE, key, new GCMParameterSpec(TAG_BITS, iv));
-			cipher.updateAAD(aad(storageKey, seq));
-			encrypted = cipher.doFinal(plain);
+			cipher.updateAAD(aad(storageKey, segmentNo, seq));
+			byte[] encrypted = cipher.doFinal(plain);
+			return ByteBuffer.allocate(iv.length + encrypted.length).put(iv).put(encrypted).array();
 		} catch (GeneralSecurityException e) {
 			throw new IllegalStateException("녹화 조각 암호화 실패", e);
 		}
-		Path target = chunkPath(storageKey, seq);
+	}
+
+	/** DB에서 읽은 조각을 복호화한다. 다른 녹화·구간·순번의 조각이면 인증 태그가 맞지 않아 실패한다. */
+	public byte[] decrypt(String storageKey, int segmentNo, int seq, byte[] stored) {
 		try {
-			Files.createDirectories(target.getParent());
-			Files.write(target, ByteBuffer.allocate(iv.length + encrypted.length).put(iv).put(encrypted).array());
-		} catch (IOException e) {
-			throw new UncheckedIOException("녹화 조각 저장 실패: " + target, e);
+			Cipher cipher = Cipher.getInstance(TRANSFORMATION);
+			cipher.init(Cipher.DECRYPT_MODE, key, new GCMParameterSpec(TAG_BITS, Arrays.copyOf(stored, IV_BYTES)));
+			cipher.updateAAD(aad(storageKey, segmentNo, seq));
+			return cipher.doFinal(stored, IV_BYTES, stored.length - IV_BYTES);
+		} catch (GeneralSecurityException e) {
+			throw new IllegalStateException("녹화 조각 복호화 실패: %s 구간 %d 순번 %d".formatted(storageKey, segmentNo, seq), e);
 		}
 	}
 
-	public byte[] read(String storageKey, int seq) {
+	/** 옛 디스크 조각의 복호화한 크기. 파일 크기에서 IV와 인증 태그를 뺀다(복호화하지 않고 재생 범위를 계산한다). */
+	public int legacyPlainSize(String storageKey, int seq) {
+		Path source = chunkPath(storageKey, seq);
+		try {
+			return (int) (Files.size(source) - IV_BYTES - TAG_BITS / 8);
+		} catch (IOException e) {
+			throw new UncheckedIOException("녹화 조각 읽기 실패: " + source, e);
+		}
+	}
+
+	/** 옛 디스크 조각을 복호화한다. */
+	public byte[] readLegacy(String storageKey, int seq) {
 		Path source = chunkPath(storageKey, seq);
 		try {
 			byte[] stored = Files.readAllBytes(source);
@@ -104,14 +123,6 @@ public class RecordingVault {
 		} catch (GeneralSecurityException e) {
 			throw new IllegalStateException("녹화 조각 복호화 실패: " + source, e);
 		}
-	}
-
-	/** 조각을 순서대로 복호화해 이어 붙여 내보낸다. 한 번에 조각 하나만 메모리에 둔다. */
-	public void copyTo(String storageKey, int chunkCount, OutputStream out) throws IOException {
-		for (int seq = 0; seq < chunkCount; seq++) {
-			out.write(read(storageKey, seq));
-		}
-		out.flush();
 	}
 
 	public void deleteAll(String storageKey) {
@@ -149,5 +160,9 @@ public class RecordingVault {
 
 	private static byte[] aad(String storageKey, int seq) {
 		return (storageKey + ":" + seq).getBytes(StandardCharsets.UTF_8);
+	}
+
+	private static byte[] aad(String storageKey, int segmentNo, int seq) {
+		return (storageKey + ":" + segmentNo + ":" + seq).getBytes(StandardCharsets.UTF_8);
 	}
 }

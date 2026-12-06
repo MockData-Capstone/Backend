@@ -1,5 +1,6 @@
 package com.mockdata.zipfit.tour.entity;
 
+import com.mockdata.zipfit.candidate.entity.Candidate;
 import com.mockdata.zipfit.tour.entity.TourEnums.EndReason;
 import com.mockdata.zipfit.tour.entity.TourEnums.TourStatus;
 import com.mockdata.zipfit.workspace.entity.Workspace;
@@ -40,9 +41,15 @@ public class TourSession {
 	@JoinColumn(name = "workspace_id", nullable = false)
 	private Workspace workspace;
 
-	/** 방문자를 정한 미니게임. 한 게임 결과로는 투어를 한 번만 한다. */
-	@Column(nullable = false, unique = true)
+	/** 방문자를 정한 미니게임. 미니게임 없이 시작한 투어(TOUR-10)는 비어 있다. */
+	@Column(unique = true)
 	private Long gameId;
+
+	/** 볼 후보지 (TOUR-10). 후보지가 지워져도 이력이 남도록 외래 키 없이 ID와 시작 시점 이름을 둔다. 후보지 없이 시작하면 비어 있다. */
+	private Long candidateId;
+
+	@Column(length = Candidate.NAME_MAX_LENGTH)
+	private String candidateName;
 
 	@Column(nullable = false)
 	private Long visitorUserId;
@@ -71,11 +78,13 @@ public class TourSession {
 
 	private Instant endedAt;
 
-	public TourSession(Workspace workspace, Long gameId, Long visitorUserId, String visitorNickname) {
+	public TourSession(Workspace workspace, Long visitorUserId, String visitorNickname, Long candidateId,
+		String candidateName) {
 		this.workspace = workspace;
-		this.gameId = gameId;
 		this.visitorUserId = visitorUserId;
 		this.visitorNickname = visitorNickname;
+		this.candidateId = candidateId;
+		this.candidateName = candidateName;
 		this.status = TourStatus.IN_PROGRESS;
 		this.inProgressWorkspaceId = workspace.getId();
 	}

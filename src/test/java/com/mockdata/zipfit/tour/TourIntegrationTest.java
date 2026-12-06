@@ -58,7 +58,7 @@ class TourIntegrationTest extends ScenarioTestSupport {
 	Long workspaceId;
 	Long guestId;
 
-	/** 손님이 가위바위보(승자가 방문자)에서 이겨 방문자가 된 Workspace */
+	/** 호스트·손님·셋째가 있는 Workspace. 미니게임 없이 누구나 투어를 시작한다 (TOUR-10). */
 	@BeforeEach
 	void setUp() throws Exception {
 		doReturn(true).when(sessionRegistry).isConnected(anyLong(), anyLong());
@@ -67,31 +67,26 @@ class TourIntegrationTest extends ScenarioTestSupport {
 		guest = joinMember(host, workspaceId, "guest@zipfit.com", "손님");
 		third = joinMember(host, workspaceId, "third@zipfit.com", "셋째");
 		guestId = userIdOf("guest@zipfit.com");
-		String game = mockMvc.perform(json(bearer(post("/api/workspaces/%d/minigames".formatted(workspaceId)), host),
-				"{\"type\":\"ROCK_PAPER_SCISSORS\",\"participantUserIds\":[%d,%d],\"visitorRule\":\"WINNER\"}"
-					.formatted(userIdOf("host@zipfit.com"), guestId)))
-			.andReturn().getResponse().getContentAsString();
-		Long gameId = ((Number) JsonPath.read(game, "$.gameId")).longValue();
-		choose(host, gameId, "ROCK");
-		choose(guest, gameId, "PAPER").andExpect(jsonPath("$.visitor.userId").value(guestId));
 	}
 
 	@Test
-	@DisplayName("TOUR-01 가장 최근 미니게임의 방문자만 시작하고, 시그널링 주소와 ICE 서버를 받는다")
+	@DisplayName("TOUR-01·10 그룹 멤버면 미니게임 없이 누구나 시작하고 시작한 멤버가 방문자이며, 시그널링 주소와 ICE 서버를 받는다")
 	void start() throws Exception {
-		startTour(host)
+		String outsider = signupLocal("outsider@zipfit.com", "password1", "외부인").accessToken();
+		startTour(outsider)
 			.andExpect(status().isForbidden())
-			.andExpect(jsonPath("$.code").value(ErrorCode.NOT_SELECTED_VISITOR.name()));
+			.andExpect(jsonPath("$.code").value(ErrorCode.NOT_WORKSPACE_MEMBER.name()));
 
 		Long tourId = tourIdOf(startTour(guest)
 			.andExpect(status().isCreated())
 			.andExpect(jsonPath("$.tour.status").value("IN_PROGRESS"))
+			.andExpect(jsonPath("$.tour.gameId").value((Object) null))
 			.andExpect(jsonPath("$.tour.visitor.nickname").value("손님"))
 			.andExpect(jsonPath("$.tour.participants[0].role").value("VISITOR"))
 			.andExpect(jsonPath("$.tour.maxParticipants").value(2))
 			.andExpect(jsonPath("$.signalingPath").exists())
 			.andExpect(jsonPath("$.ice.iceServers[0].urls[0]").value("stun:stun.l.google.com:19302")));
-		startTour(guest)
+		startTour(host)
 			.andExpect(status().isConflict())
 			.andExpect(jsonPath("$.code").value(ErrorCode.TOUR_IN_PROGRESS.name()));
 
@@ -150,7 +145,7 @@ class TourIntegrationTest extends ScenarioTestSupport {
 	}
 
 	@Test
-	@DisplayName("TOUR-04·06 방문자만 종료할 수 있고, 종료된 투어는 이력에 남으며 같은 게임 결과로 다시 시작할 수 없다")
+	@DisplayName("TOUR-04·06·10 방문자만 종료할 수 있고, 종료된 투어는 이력에 남으며 끝난 뒤에는 다시 시작할 수 있다")
 	void end() throws Exception {
 		Long tourId = tourIdOf(startTour(guest));
 		join(host, tourId);
@@ -169,10 +164,12 @@ class TourIntegrationTest extends ScenarioTestSupport {
 		join(third, tourId)
 			.andExpect(status().isConflict())
 			.andExpect(jsonPath("$.code").value(ErrorCode.TOUR_NOT_IN_PROGRESS.name()));
-		startTour(guest)
-			.andExpect(status().isConflict())
-			.andExpect(jsonPath("$.code").value(ErrorCode.TOUR_ALREADY_HELD.name()));
 		assertThat(events.stream(TourEvent.class).map(TourEvent::type)).contains(TourEvent.TOUR_ENDED);
+
+		// 끝난 뒤에는 앞 투어의 방문자가 아닌 멤버도 다시 시작할 수 있다.
+		startTour(host)
+			.andExpect(status().isCreated())
+			.andExpect(jsonPath("$.tour.visitor.nickname").value("호스트"));
 	}
 
 	@Test
@@ -213,13 +210,9 @@ class TourIntegrationTest extends ScenarioTestSupport {
 		return mockMvc.perform(bearer(post("/api/workspaces/%d/tours".formatted(workspaceId)), token));
 	}
 
+	/** 투어를 시작하면 녹화가 시작되므로 녹화에 동의하고 들어온다 (TOUR-07). */
 	private ResultActions join(String token, Long tourId) throws Exception {
-		return mockMvc.perform(bearer(post("/api/tours/%d/participants".formatted(tourId)), token));
-	}
-
-	private ResultActions choose(String token, Long gameId, String hand) throws Exception {
-		return mockMvc.perform(json(bearer(post("/api/minigames/%d/rounds/1/choices".formatted(gameId)), token),
-			"{\"choice\":\"%s\"}".formatted(hand)));
+		return mockMvc.perform(bearer(post("/api/tours/%d/participants?recordingConsent=true".formatted(tourId)), token));
 	}
 
 	private static Long tourIdOf(ResultActions result) throws Exception {

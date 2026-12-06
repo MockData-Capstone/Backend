@@ -49,17 +49,11 @@ class SignalingIntegrationTest extends ScenarioTestSupport {
 		hostId = userIdOf("host@zipfit.com");
 		guestId = userIdOf("guest@zipfit.com");
 
-		String game = mockMvc.perform(json(bearer(post("/api/workspaces/%d/minigames".formatted(workspaceId)), host),
-				"{\"type\":\"ROCK_PAPER_SCISSORS\",\"participantUserIds\":[%d,%d],\"visitorRule\":\"WINNER\"}"
-					.formatted(hostId, guestId)))
-			.andReturn().getResponse().getContentAsString();
-		Long gameId = ((Number) JsonPath.read(game, "$.gameId")).longValue();
-		mockMvc.perform(json(bearer(post("/api/minigames/%d/rounds/1/choices".formatted(gameId)), host), "{\"choice\":\"ROCK\"}"));
-		mockMvc.perform(json(bearer(post("/api/minigames/%d/rounds/1/choices".formatted(gameId)), guest), "{\"choice\":\"PAPER\"}"));
 		String tour = mockMvc.perform(bearer(post("/api/workspaces/%d/tours".formatted(workspaceId)), guest))
 			.andReturn().getResponse().getContentAsString();
 		tourId = ((Number) JsonPath.read(tour, "$.tour.tourId")).longValue();
-		mockMvc.perform(bearer(post("/api/tours/%d/participants".formatted(tourId)), host));
+		// 투어를 시작하면 녹화가 시작되므로 녹화에 동의하고 들어온다 (TOUR-07).
+		mockMvc.perform(bearer(post("/api/tours/%d/participants?recordingConsent=true".formatted(tourId)), host));
 	}
 
 	@Test

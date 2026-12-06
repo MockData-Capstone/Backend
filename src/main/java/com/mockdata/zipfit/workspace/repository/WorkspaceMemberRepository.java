@@ -1,5 +1,6 @@
 package com.mockdata.zipfit.workspace.repository;
 
+import com.mockdata.zipfit.workspace.entity.Workspace;
 import com.mockdata.zipfit.workspace.entity.WorkspaceMember;
 import com.mockdata.zipfit.workspace.entity.WorkspaceRole;
 import java.util.Collection;
@@ -31,6 +32,15 @@ public interface WorkspaceMemberRepository extends JpaRepository<WorkspaceMember
 	List<Long> findUserIdsByWorkspaceId(Long workspaceId);
 
 	long countByWorkspaceId(Long workspaceId);
+
+	/** 두 회원이 함께 속한 Workspace, 최근 활동순 */
+	@Query("""
+		select m.workspace from WorkspaceMember m
+		where m.user.id = :userId
+		  and exists (select 1 from WorkspaceMember o where o.workspace = m.workspace and o.user.id = :otherUserId)
+		order by m.workspace.lastActivityAt desc, m.workspace.id desc
+		""")
+	List<Workspace> findSharedWorkspaces(Long userId, Long otherUserId);
 
 	/** [workspaceId, 멤버 수] 목록 */
 	@Query("select m.workspace.id, count(m) from WorkspaceMember m where m.workspace.id in :workspaceIds group by m.workspace.id")

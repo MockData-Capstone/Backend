@@ -23,8 +23,6 @@ public interface TourSessionRepository extends JpaRepository<TourSession, Long> 
 
 	List<TourSession> findAllByStatusAndVisitorDisconnectedAtIsNotNull(TourStatus status);
 
-	boolean existsByGameId(Long gameId);
-
 	@Modifying(flushAutomatically = true)
 	@Query("delete from TourSession t where t.workspace.id = :workspaceId")
 	int deleteAllByWorkspaceId(Long workspaceId);
