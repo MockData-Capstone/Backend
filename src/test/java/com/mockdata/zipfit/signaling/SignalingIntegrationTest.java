@@ -67,13 +67,15 @@ class SignalingIntegrationTest extends ScenarioTestSupport {
 	}
 
 	@Test
-	@DisplayName("SIG-01~03 JOIN하면 기존 참여자와 방문자를 받고, SDP·ICE는 지정한 상대에게만 간다")
+	@DisplayName("SIG-01~03 JOIN하면 기존 참여자와 지금 호스트를 받고, SDP·ICE는 지정한 상대에게만 간다")
 	void joinAndRelay() throws Exception {
 		TestSocket visitor = joined(guest);
 		TestSocket viewer = connect(host);
 		viewer.send("{\"type\":\"JOIN\"}");
 		String joined = viewer.nextOfType("JOINED");
+		assertThat(JsonPath.<Integer>read(joined, "$.data.hostUserId")).isEqualTo(guestId.intValue());
 		assertThat(JsonPath.<Integer>read(joined, "$.data.visitorUserId")).isEqualTo(guestId.intValue());
+		assertThat(JsonPath.<List<Object>>read(joined, "$.data.mediaStates")).isEmpty();
 		assertThat(JsonPath.<List<Integer>>read(joined, "$.data.peers[*].userId")).containsExactly(guestId.intValue());
 		String peerJoined = visitor.nextOfType("PEER_JOINED");
 		assertThat(JsonPath.<Integer>read(peerJoined, "$.data.userId")).isEqualTo(hostId.intValue());
@@ -144,6 +146,49 @@ class SignalingIntegrationTest extends ScenarioTestSupport {
 	}
 
 	@Test
+	@DisplayName("SIG-07 캠·마이크 상태는 다른 참여자에게 가고 나중에 들어온 사람은 JOINED로 받으며, 연결이 끝나면 잊고, 형식이 틀리면 오류다")
+	void mediaState() throws Exception {
+		TestSocket visitor = joined(guest);
+		TestSocket viewer = joined(host);
+		visitor.send("{\"type\":\"MEDIA_STATE\",\"data\":{\"camera\":true,\"mic\":false,\"device\":\"MOBILE\"}}");
+		String state = viewer.nextOfType("MEDIA_STATE");
+		assertThat(JsonPath.<Integer>read(state, "$.data.userId")).isEqualTo(guestId.intValue());
+		assertThat(JsonPath.<Boolean>read(state, "$.data.camera")).isTrue();
+		assertThat(JsonPath.<Boolean>read(state, "$.data.mic")).isFalse();
+		assertThat(JsonPath.<String>read(state, "$.data.device")).isEqualTo("MOBILE");
+		viewer.send("{\"type\":\"MEDIA_STATE\",\"data\":{\"camera\":false,\"mic\":true,\"device\":\"PC\"}}");
+		assertThat(JsonPath.<Integer>read(visitor.nextOfType("MEDIA_STATE"), "$.data.userId")).isEqualTo(hostId.intValue());
+
+		for (String wrong : List.of("{\"camera\":\"on\",\"mic\":true,\"device\":\"PC\"}",
+			"{\"camera\":true,\"mic\":true,\"device\":\"TV\"}", "{\"camera\":true,\"mic\":true}")) {
+			viewer.send("{\"type\":\"MEDIA_STATE\",\"data\":%s}".formatted(wrong));
+			assertThat(JsonPath.<String>read(viewer.nextOfType("ERROR"), "$.data.code"))
+				.isEqualTo(ErrorCode.INVALID_SOCKET_MESSAGE.name());
+		}
+		viewer.send("{\"type\":\"MEDIA_STATE\"}");
+		assertThat(JsonPath.<String>read(viewer.nextOfType("ERROR"), "$.data.code"))
+			.isEqualTo(ErrorCode.INVALID_SOCKET_MESSAGE.name());
+
+		mockMvc.perform(bearer(post("/api/tours/%d/participants?recordingConsent=true".formatted(tourId)), third));
+		TestSocket late = connect(third);
+		late.send("{\"type\":\"JOIN\"}");
+		String joined = late.nextOfType("JOINED");
+		assertThat(JsonPath.<List<Integer>>read(joined, "$.data.mediaStates[*].userId"))
+			.containsExactlyInAnyOrder(guestId.intValue(), hostId.intValue());
+		assertThat(JsonPath.<List<String>>read(joined, "$.data.mediaStates[?(@.userId == %d)].device".formatted(guestId)))
+			.containsExactly("MOBILE");
+
+		// 연결이 끝나면 그 사람의 상태를 잊는다. 다시 들어와 알리기 전에는 JOINED에 없다.
+		viewer.close();
+		visitor.nextOfType("PEER_LEFT");
+		joined(host);
+		TestSocket lateAgain = connect(third);
+		lateAgain.send("{\"type\":\"JOIN\"}");
+		assertThat(JsonPath.<List<Integer>>read(lateAgain.nextOfType("JOINED"), "$.data.mediaStates[*].userId"))
+			.containsExactly(guestId.intValue());
+	}
+
+	@Test
 	@DisplayName("TOUR-11 호스트 넘기기 요청은 대상에게만, 거절은 요청한 호스트에게만 가고, 넘어가면 모두 HOST_CHANGED를 받는다")
 	void hostHandoffMessages() throws Exception {
 		Long thirdId = userIdOf("third@zipfit.com");
@@ -172,6 +217,12 @@ class SignalingIntegrationTest extends ScenarioTestSupport {
 		mockMvc.perform(bearer(get("/api/workspaces/%d/tours/current".formatted(workspaceId)), third))
 			.andExpect(jsonPath("$.tour.host.userId").value(hostId))
 			.andExpect(jsonPath("$.tour.participants[?(@.userId == %d)].role".formatted(thirdId)).value("VIEWER"));
+		// 넘긴 뒤 다시 접속하면 JOINED의 호스트도 바뀌어 있다.
+		TestSocket again = connect(third);
+		again.send("{\"type\":\"JOIN\"}");
+		String joined = again.nextOfType("JOINED");
+		assertThat(JsonPath.<Integer>read(joined, "$.data.hostUserId")).isEqualTo(hostId.intValue());
+		assertThat(JsonPath.<Integer>read(joined, "$.data.visitorUserId")).isEqualTo(hostId.intValue());
 	}
 
 	private void requestHandoff() throws Exception {
