@@ -323,15 +323,22 @@ class NotificationIntegrationTest extends ScenarioTestSupport {
 			.andExpect(status().isNoContent());
 		chatService.send(room.workspaceId(), room.hostId(), "t-3", "다 봤다", room.tourId());
 		assertThat(unreadMessageCount(room.guestId(), room.workspaceId())).isEqualTo(1);
+		// 그룹 화면에서 보낸 메시지는 셋째에게 묶음 푸시 대기를 만든다. 끝날 때 요약 푸시를 보내면 이 대기는 지운다.
+		chatService.send(room.workspaceId(), room.hostId(), "g-1", "곧 끝나");
 
 		mockMvc.perform(bearer(delete("/api/tours/" + room.tourId()), room.host())).andExpect(status().isNoContent());
 		verify(webPushSender, times(1)).send(any(), any());
 		verify(webPushSender).send(argThat(s -> s.getEndpoint().equals("https://push.example/third")),
 			argThat(n -> n.message().equals("호스트님의 집보기 대화가 3개 있습니다.") && n.type() == NotificationType.NEW_MESSAGE));
 
-		// 요약 푸시를 보낸 사람에게 같은 그룹 푸시를 바로 다시 보내지 않는다.
-		chatNotifications.check(Instant.now().plus(Duration.ofMinutes(3)));
-		verify(webPushSender, times(1)).send(any(), any());
+		// 요약 푸시를 받은 셋째에게는 같은 그룹 묶음 푸시를 다시 보내지 않는다(푸시 간격 5분이 지나도). 나간 손님은 묶음 푸시를 받는다.
+		Instant ended = Instant.now();
+		chatNotifications.check(ended.plus(Duration.ofMinutes(3)));
+		chatNotifications.check(ended.plus(Duration.ofMinutes(6)));
+		verify(webPushSender, times(1)).send(argThat(s -> s.getEndpoint().equals("https://push.example/third")), any());
+		verify(webPushSender).send(argThat(s -> s.getEndpoint().equals("https://push.example/guest")),
+			argThat(n -> n.message().equals("새 메시지가 2개 있습니다.")));
+		verify(webPushSender, times(2)).send(any(), any());
 	}
 
 	@Test
