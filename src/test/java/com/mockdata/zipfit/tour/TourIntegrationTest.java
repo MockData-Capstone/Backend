@@ -28,6 +28,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.test.context.event.ApplicationEvents;
@@ -51,6 +52,8 @@ class TourIntegrationTest extends ScenarioTestSupport {
 	TourScheduler tourScheduler;
 	@Autowired
 	ApplicationEvents events;
+	@Autowired
+	JdbcTemplate jdbcTemplate;
 
 	String host;
 	String guest;
@@ -70,7 +73,7 @@ class TourIntegrationTest extends ScenarioTestSupport {
 	}
 
 	@Test
-	@DisplayName("TOUR-01·10 그룹 멤버면 미니게임 없이 누구나 시작하고 시작한 멤버가 방문자이며, 시그널링 주소와 ICE 서버를 받는다")
+	@DisplayName("TOUR-01·10 그룹 멤버면 미니게임 없이 누구나 시작하고 시작한 멤버가 방문자이자 호스트이며, 시그널링 주소와 ICE 서버를 받는다")
 	void start() throws Exception {
 		String outsider = signupLocal("outsider@zipfit.com", "password1", "외부인").accessToken();
 		startTour(outsider)
@@ -82,6 +85,8 @@ class TourIntegrationTest extends ScenarioTestSupport {
 			.andExpect(jsonPath("$.tour.status").value("IN_PROGRESS"))
 			.andExpect(jsonPath("$.tour.gameId").value((Object) null))
 			.andExpect(jsonPath("$.tour.visitor.nickname").value("손님"))
+			.andExpect(jsonPath("$.tour.host.userId").value(guestId))
+			.andExpect(jsonPath("$.tour.host.nickname").value("손님"))
 			.andExpect(jsonPath("$.tour.participants[0].role").value("VISITOR"))
 			.andExpect(jsonPath("$.tour.maxParticipants").value(2))
 			.andExpect(jsonPath("$.signalingPath").exists())
@@ -92,7 +97,12 @@ class TourIntegrationTest extends ScenarioTestSupport {
 
 		mockMvc.perform(bearer(get("/api/workspaces/%d/tours/current".formatted(workspaceId)), host))
 			.andExpect(jsonPath("$.tour.tourId").value(tourId))
-			.andExpect(jsonPath("$.tour.visitorConnected").value(false));
+			.andExpect(jsonPath("$.tour.visitorConnected").value(false))
+			.andExpect(jsonPath("$.tour.hostConnected").value(false));
+		tourService.reportConnectionState(tourId, guestId, ConnectionState.CONNECTED);
+		mockMvc.perform(bearer(get("/api/workspaces/%d/tours/current".formatted(workspaceId)), host))
+			.andExpect(jsonPath("$.tour.visitorConnected").value(true))
+			.andExpect(jsonPath("$.tour.hostConnected").value(true));
 		assertThat(events.stream(WorkspaceEvent.class).map(WorkspaceEvent::type)).contains(TourService.TOUR_STARTED);
 	}
 
@@ -204,6 +214,21 @@ class TourIntegrationTest extends ScenarioTestSupport {
 			.andExpect(jsonPath("$.items[0].endReason").value("VISITOR_LEFT_WORKSPACE"));
 
 		mockMvc.perform(bearer(delete("/api/workspaces/" + workspaceId), host)).andExpect(status().isNoContent());
+	}
+
+	@Test
+	@DisplayName("TOUR-11 호스트 칸을 더하기 전에 시작한 투어(칸이 빔)는 방문자가 호스트다")
+	void hostFallsBackToVisitor() throws Exception {
+		Long tourId = tourIdOf(startTour(guest));
+		jdbcTemplate.update("update tour_session set host_user_id = null, host_nickname = null where id = ?", tourId);
+
+		mockMvc.perform(bearer(get("/api/workspaces/%d/tours/current".formatted(workspaceId)), host))
+			.andExpect(jsonPath("$.tour.host.userId").value(guestId))
+			.andExpect(jsonPath("$.tour.host.nickname").value("손님"));
+		mockMvc.perform(bearer(delete("/api/tours/" + tourId), host))
+			.andExpect(status().isForbidden())
+			.andExpect(jsonPath("$.code").value(ErrorCode.ONLY_VISITOR_ALLOWED.name()));
+		mockMvc.perform(bearer(delete("/api/tours/" + tourId), guest)).andExpect(status().isNoContent());
 	}
 
 	private ResultActions startTour(String token) throws Exception {

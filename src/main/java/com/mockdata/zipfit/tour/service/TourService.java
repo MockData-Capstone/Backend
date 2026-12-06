@@ -78,7 +78,7 @@ public class TourService {
 	}
 
 	/**
-	 * TOUR-01·10 그룹 멤버면 누구나 시작하고, 시작한 멤버가 방문자다. 진행 중인 투어는 Workspace당 1개이고,
+	 * TOUR-01·10 그룹 멤버면 누구나 시작하고, 시작한 멤버가 방문자이자 처음 호스트다. 진행 중인 투어는 Workspace당 1개이고,
 	 * 끝난 뒤에는 다시 시작할 수 있다. 시작하면 멤버에게 알린다.
 	 *
 	 * @param candidateId 볼 후보지 (없으면 null). 후보지가 지워져도 남도록 ID와 시작 시점 이름을 저장한다
@@ -107,14 +107,14 @@ public class TourService {
 	}
 
 	/**
-	 * TOUR-02 진행 중인 투어에 시청자로 참여한다. 방문자 포함 최대 인원을 넘으면 막는다 (NFR-002).
+	 * TOUR-02 진행 중인 투어에 시청자로 참여한다. 호스트 포함 최대 인원을 넘으면 막는다 (NFR-002).
 	 * 녹화 중이면 녹화에 동의해야 들어온다 (TOUR-07).
 	 */
 	@Transactional
 	public TourJoinResponse join(Long tourId, Long userId, boolean recordingConsent) {
 		TourSession tour = lockInProgress(tourId, userId);
-		if (tour.isVisitor(userId)) {
-			return rejoinVisitor(tour, userId);
+		if (tour.isHost(userId)) {
+			return rejoinHost(tour, userId);
 		}
 		Optional<TourParticipant> existing = participantRepository.findByTourIdAndUserId(tourId, userId);
 		if (existing.map(TourParticipant::isActive).orElse(false)) {
@@ -139,21 +139,21 @@ public class TourService {
 		return joinResponse(toResponse(tour), userId);
 	}
 
-	/** TOUR-05 연결이 끊긴 방문자가 진행 중인 세션에 다시 들어온다. */
+	/** TOUR-05 연결이 끊긴 호스트가 진행 중인 세션에 다시 들어온다. */
 	@Transactional
 	public TourJoinResponse rejoin(Long tourId, Long userId) {
 		TourSession tour = lockInProgress(tourId, userId);
-		if (!tour.isVisitor(userId)) {
+		if (!tour.isHost(userId)) {
 			throw new BusinessException(ErrorCode.ONLY_VISITOR_ALLOWED);
 		}
-		return rejoinVisitor(tour, userId);
+		return rejoinHost(tour, userId);
 	}
 
-	/** TOUR-04 시청자는 본인의 연결만 끝낸다. 세션은 유지된다. */
+	/** TOUR-04 호스트가 아닌 참여자는 본인의 연결만 끝낸다. 세션은 유지된다. 호스트를 넘긴 사람도 나갈 수 있다. */
 	@Transactional
 	public void leave(Long tourId, Long userId) {
 		TourSession tour = lockInProgress(tourId, userId);
-		if (tour.isVisitor(userId)) {
+		if (tour.isHost(userId)) {
 			throw new BusinessException(ErrorCode.VISITOR_CANNOT_LEAVE);
 		}
 		TourParticipant participant = participantRepository.findByTourIdAndUserId(tourId, userId)
@@ -163,11 +163,11 @@ public class TourService {
 		eventPublisher.publishEvent(new TourEvent(tourId, TourEvent.PARTICIPANT_REMOVED, userId));
 	}
 
-	/** TOUR-04 방문자가 종료하면 세션이 끝나고 모든 참여자의 연결을 정리한다 (SIG-05). */
+	/** TOUR-04 지금 호스트가 종료하면 세션이 끝나고 모든 참여자의 연결을 정리한다 (SIG-05). */
 	@Transactional
 	public void end(Long tourId, Long userId) {
 		TourSession tour = lockInProgress(tourId, userId);
-		if (!tour.isVisitor(userId)) {
+		if (!tour.isHost(userId)) {
 			throw new BusinessException(ErrorCode.ONLY_VISITOR_ALLOWED);
 		}
 		end(tour, EndReason.VISITOR_ENDED);
@@ -218,7 +218,7 @@ public class TourService {
 	}
 
 	/**
-	 * SIG-04 연결 상태 반영. 방문자가 끊기면 그 시각부터 재참여 대기 시간을 잰다.
+	 * SIG-04 연결 상태 반영. 지금 호스트가 끊기면 그 시각부터 재참여 대기 시간을 잰다.
 	 * 진행 중이 아니거나 참여자가 아니면 무시한다.
 	 * 커밋 뒤 소켓을 닫는 과정(시그널링 연결 종료)에서도 불리므로 항상 새 트랜잭션에서 처리한다.
 	 */
@@ -227,17 +227,17 @@ public class TourService {
 		tourRepository.findForUpdate(tourId).filter(TourSession::isInProgress).ifPresent(tour ->
 			participantRepository.findByTourIdAndUserId(tourId, userId).filter(TourParticipant::isActive).ifPresent(p -> {
 				p.changeState(state);
-				if (tour.isVisitor(userId)) {
+				if (tour.isHost(userId)) {
 					if (state == ConnectionState.DISCONNECTED) {
-						tour.visitorDisconnected(Instant.now());
+						tour.hostDisconnected(Instant.now());
 					} else {
-						tour.visitorReturned();
+						tour.hostReturned();
 					}
 				}
 			}));
 	}
 
-	/** TOUR-05 방문자가 대기 시간 안에 돌아오지 않으면 세션을 끝낸다 (대기 시간은 미결, 기본 3분). */
+	/** TOUR-05 지금 호스트가 대기 시간 안에 돌아오지 않으면 세션을 끝낸다 (대기 시간은 미결, 기본 3분). */
 	@Transactional
 	public void endIfVisitorGone(Long tourId, Instant now) {
 		tourRepository.findForUpdate(tourId)
@@ -254,7 +254,7 @@ public class TourService {
 			.toList();
 	}
 
-	/** MEM-05·06 나가거나 내보내진 멤버는 투어에서도 뺀다. 방문자가 나가면 투어를 끝낸다. */
+	/** MEM-05·06 나가거나 내보내진 멤버는 투어에서도 뺀다. 지금 호스트가 나가면 투어를 끝낸다. */
 	@EventListener
 	@Transactional
 	public void onMemberRemoved(WorkspaceEvent event) {
@@ -265,7 +265,7 @@ public class TourService {
 		tourRepository.findFirstByWorkspaceIdAndStatus(event.workspaceId(), TourStatus.IN_PROGRESS)
 			.flatMap(t -> tourRepository.findForUpdate(t.getId()))
 			.ifPresent(tour -> {
-				if (tour.isVisitor(userId)) {
+				if (tour.isHost(userId)) {
 					end(tour, EndReason.VISITOR_LEFT_WORKSPACE);
 					return;
 				}
@@ -290,9 +290,9 @@ public class TourService {
 	}
 
 	/** 화면을 새로 열어 다시 들어와도 녹화는 이어진다. 새 화면이 다음 녹화 구간을 연다 (TOUR-07). */
-	private TourJoinResponse rejoinVisitor(TourSession tour, Long userId) {
+	private TourJoinResponse rejoinHost(TourSession tour, Long userId) {
 		participantRepository.findByTourIdAndUserId(tour.getId(), userId).ifPresent(p -> p.rejoin(Instant.now()));
-		tour.visitorReturned();
+		tour.hostReturned();
 		participantRepository.flush();
 		return joinResponse(toResponse(tour), userId);
 	}
@@ -326,8 +326,8 @@ public class TourService {
 		List<TourParticipant> active = participantRepository.findAllByTourIdOrderByIdAsc(tour.getId()).stream()
 			.filter(TourParticipant::isActive)
 			.toList();
-		boolean visitorConnected = active.stream()
-			.anyMatch(p -> tour.isVisitor(p.getUserId()) && p.getConnectionState() == ConnectionState.CONNECTED);
+		boolean hostConnected = active.stream()
+			.anyMatch(p -> tour.isHost(p.getUserId()) && p.getConnectionState() == ConnectionState.CONNECTED);
 		return new TourResponse(
 			tour.getId(),
 			tour.getWorkspace().getId(),
@@ -335,7 +335,9 @@ public class TourService {
 			candidateOf(tour),
 			tour.getStatus(),
 			visitorOf(tour),
-			visitorConnected,
+			hostConnected,
+			new TourResponse.Visitor(tour.currentHostUserId(), tour.currentHostNickname()),
+			hostConnected,
 			active.stream()
 				.map(p -> new TourResponse.Participant(p.getUserId(), p.getNickname(), p.getRole(), p.getConnectionState(),
 					p.getJoinedAt()))
