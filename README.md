@@ -379,7 +379,7 @@ src/main/java/com/mockdata/zipfit/
 | `PATCH` | `/api/workspaces/{workspaceId}/host` | 호스트 위임 `{ userId }` | MEM-04 |
 | `DELETE` | `/api/workspaces/{workspaceId}/members/{userId}` | 멤버 내보내기 (호스트) | MEM-05 |
 | `DELETE` | `/api/workspaces/{workspaceId}/members/me` | Workspace 나가기 | MEM-06 |
-| `GET` | `/api/workspaces/{workspaceId}/messages?before=&after=&size=` | 대화 기록 (시간순, 기본 50·최대 100개) | CHAT-02 |
+| `GET` | `/api/workspaces/{workspaceId}/messages?before=&after=&size=` | 대화 기록 (시간순, 기본 50·최대 100개). 집보기 화면에서 보낸 메시지는 `tour`가 있다(`CHAT_MESSAGE`와 같음) | CHAT-02 |
 | `WS` | `/ws/workspaces?workspaceId=&token=` | Workspace 소켓: 채팅과 실시간 동기화 | CHAT-01 |
 | `POST` | `/api/workspaces/{workspaceId}/recommendations` | AI 분석 요청 → 202 (대화 없음·분석 중이면 409) | REC-01 |
 | `GET` | `/api/workspaces/{workspaceId}/recommendations` | 최근 분석 상태 + 최근 완료된 분석의 추천 위치 (`addedAsCandidate`, 범위 반경 `radiusMeters` 포함). 직전 완료 분석의 추출 조건 `previousConditions`(첫 분석이면 null) | REC-02 |
@@ -419,8 +419,9 @@ src/main/java/com/mockdata/zipfit/
 | `GET` | `/api/tours/{tourId}/ice-servers` | STUN·TURN 서버와 시간 제한 자격증명 (`expiresAt` 전에 다시 받기) | TOUR-02 |
 | `POST` | `/api/recordings/{recordingId}/segments` | 녹화 구간 열기 (지금 호스트, 화면이 녹화를 시작할 때마다. 호스트를 넘기면 새 호스트가 다음 구간을 연다) `{ mimeType }` → `{ segmentNo }`. 열려 있던 구간은 닫힌다 | TOUR-07 |
 | `PUT` | `/api/recordings/{recordingId}/segments/{segmentNo}/chunks/{seq}` | 녹화 조각 올리기 (그 구간을 연 사람, `application/octet-stream`, 구간마다 0부터 순서대로, 조각 10MB, 닫힌 뒤 2분까지 받음) → `{ chunkCount, sizeBytes }` | TOUR-07 |
-| `GET` | `/api/workspaces/{workspaceId}/recordings` | 다시 볼 수 있는 녹화 (최신순, 그룹 멤버, 구간 목록 `segments` 포함. 구간 `endedAt`은 닫힌 시각과 마지막 조각을 받은 시각 중 이른 쪽) | TOUR-08 |
+| `GET` | `/api/workspaces/{workspaceId}/recordings` | 다시 볼 수 있는 녹화 (최신순, 그룹 멤버, 구간 목록 `segments` 포함. 구간 `endedAt`은 닫힌 시각과 마지막 조각을 받은 시각 중 이른 쪽. 본 후보지 `candidate: { candidateId, name }`, 후보지 없이 시작했으면 `null`) | TOUR-08 |
 | `POST` | `/api/recordings/{recordingId}/tickets` | 재생 티켓 (그룹 멤버) → `{ ticket, expiresAt }`. 녹화 1건·받은 회원에 묶이고 30분 동안 여러 번 쓴다 | TOUR-08 |
+| `GET` | `/api/recordings/{recordingId}/messages` | 다시보기 대화 (그룹 멤버, 끝난 녹화만). 녹화한 집보기에서 보낸 메시지를 시간순으로 → `{ items: [{ messageId, sender, content, deleted, createdAt, offsetMs }] }`. `offsetMs`는 녹화 시작부터 보낸 시각까지(밀리초, 음수면 녹화 시작 전), 구간이 여러 개여도 이어서 센다 | TOUR-08 |
 | `GET` | `/api/recordings/{recordingId}/segments/{segmentNo}/video?ticket=` | 구간 영상 (로그인 토큰 대신 티켓, `Range` 한 범위면 206, 범위가 틀리면 416, `Cache-Control: no-store`) | TOUR-08 |
 | `DELETE` | `/api/recordings/{recordingId}` | 녹화 삭제 (녹화를 시작한 집보기 호스트·동의한 참여자·그룹 호스트, 녹화 중에는 불가. 조각·구간·동의 기록을 함께 지운다) | TOUR-09 |
 | `WS` | `/ws/signaling?tourId=&token=` | WebRTC 시그널링, 호스트 넘기기 알림, 캠·마이크 상태 | SIG-01~05, SIG-07, TOUR-11 |
@@ -437,8 +438,8 @@ src/main/java/com/mockdata/zipfit/
 
 | 방향 | type | data |
 |---|---|---|
-| 클라이언트 → 서버 | `CHAT_SEND` | `{ clientMessageId, content }` (내용 1~1,000자, 같은 clientMessageId는 다시 저장하지 않음) |
-| 서버 → 전원 | `CHAT_MESSAGE` | `{ messageId, workspaceId, clientMessageId, sender, content, deleted, createdAt }` |
+| 클라이언트 → 서버 | `CHAT_SEND` | `{ clientMessageId, content, tourId }` (내용 1~1,000자, 같은 clientMessageId는 다시 저장하지 않음). `tourId`는 집보기 화면에서 보낼 때만 넣는다. 그 집보기가 이 그룹에서 진행 중이고 보낸 사람이 지금 참여자여야 한다(아니면 `TOUR_NOT_FOUND`·`TOUR_NOT_IN_PROGRESS`·`NOT_TOUR_PARTICIPANT`) |
+| 서버 → 전원 | `CHAT_MESSAGE` | `{ messageId, workspaceId, clientMessageId, sender, content, deleted, createdAt, tour }`. `tour`는 집보기 화면에서 보낸 메시지면 `{ tourId, visitor: { userId, nickname }, candidate: { candidateId, name } }`, 아니면 `null`. `visitor`는 집보기를 시작한 사람(호스트를 넘겨도 그대로), `candidate`는 후보지 없이 시작했으면 `null` |
 | 서버 → 전원 | `MEMBER_JOINED` | 멤버 목록 항목과 같음 |
 | 서버 → 전원 | `MEMBER_LEFT`, `MEMBER_KICKED` | `{ userId }` (당사자는 받은 뒤 4403으로 닫힘) |
 | 서버 → 전원 | `MEMBER_ONLINE`, `MEMBER_OFFLINE` | `{ userId }` (같은 회원이 여러 탭이면 첫 연결·마지막 해제 때만 보낸다) |
@@ -477,6 +478,7 @@ src/main/java/com/mockdata/zipfit/
 - 알림 유형(`type`)과 이동할 화면: `MEMBER_JOINED` 멤버 목록, `NEW_MESSAGE` 채팅, `ANALYSIS_COMPLETED` 추천 위치, `VOTE_NEEDED` 후보지(`targetId`), `TOUR_STARTED` 투어(`targetId`).
 - 새 메시지 알림은 Workspace별로 읽지 않은 1건에 묶이고 `count`가 늘어난다. Workspace 소켓에 접속해 그 화면을 보고 있으면 오지 않는다.
 - 새 메시지 알림의 웹 푸시만 묶어 보낸다 (`ChatNotificationScheduler`). 그룹 대화가 2분 조용해지거나 첫 대기 뒤 10분이 지나면 1번, 같은 회원·같은 그룹에는 5분에 최대 1번이다. 그 사이 그룹 화면을 열었거나 알림을 읽었으면 보내지 않는다. 시간 값은 `notification.chat.*` 설정이다.
+- 집보기 대화(`tour`가 있는 메시지)는 지금 그 집보기에 참여 중인 사람에게 알림을 남기지 않고, 묶음 푸시에도 넣지 않는다. 집보기가 끝나면 한 번도 참여하지 않았고 그룹 화면을 보고 있지 않은 멤버에게 "지민님의 집보기 대화가 n개 있습니다." 푸시를 1번 보낸다. 묶음 푸시와 같이 새 메시지 알림을 이미 읽었거나 앱(알림 소켓)에 접속해 있으면 보내지 않는다.
 
 **시그널링 소켓 메시지** (`/ws/signaling`) — 투어 시작·참여 응답의 `signalingPath`에 `&token=`을 붙여 접속한다.
 
