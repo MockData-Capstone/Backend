@@ -40,8 +40,8 @@ public class TourSession {
 	@JoinColumn(name = "workspace_id", nullable = false)
 	private Workspace workspace;
 
-	/** 방문자를 정한 미니게임. 한 게임 결과로는 투어를 한 번만 한다. */
-	@Column(nullable = false, unique = true)
+	/** 방문자를 정한 미니게임. 미니게임 없이 시작한 투어(TOUR-10)는 비어 있다. */
+	@Column(unique = true)
 	private Long gameId;
 
 	@Column(nullable = false)
