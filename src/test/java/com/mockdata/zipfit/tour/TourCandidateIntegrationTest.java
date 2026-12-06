@@ -1,5 +1,6 @@
 package com.mockdata.zipfit.tour;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.Mockito.doReturn;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
@@ -51,6 +52,8 @@ class TourCandidateIntegrationTest extends ScenarioTestSupport {
 			.andExpect(jsonPath("$.tour.candidate.candidateId").value(candidateId))
 			.andExpect(jsonPath("$.tour.candidate.name").value(name))
 			.andExpect(jsonPath("$.tour.gameId").value((Object) null)));
+		assertThat(tourStartedMessages(scenario.host())).containsExactly("손님님이 '%s' 실시간 투어를 시작했습니다.".formatted(name));
+		assertThat(tourStartedMessages(scenario.guest())).isEmpty();
 
 		mockMvc.perform(bearer(delete("/api/candidates/" + candidateId), scenario.host()))
 			.andExpect(status().isNoContent());
@@ -78,6 +81,10 @@ class TourCandidateIntegrationTest extends ScenarioTestSupport {
 			.andExpect(jsonPath("$.tour.candidate").value((Object) null));
 		mockMvc.perform(bearer(get("/api/workspaces/%d/tours".formatted(scenario.workspaceId())), scenario.host()))
 			.andExpect(jsonPath("$.items[0].candidate").value((Object) null));
+
+		// 후보지 없이 시작한 알림은 지금 문구 그대로다.
+		assertThat(tourStartedMessages(scenario.host())).containsExactly("손님님이 실시간 투어를 시작했습니다.");
+		assertThat(tourStartedMessages(scenario.guest())).containsExactly("호스트님이 실시간 투어를 시작했습니다.");
 	}
 
 	@Test
@@ -103,6 +110,13 @@ class TourCandidateIntegrationTest extends ScenarioTestSupport {
 
 	private ResultActions startTour(String token, String body) throws Exception {
 		return mockMvc.perform(json(bearer(post("/api/workspaces/%d/tours".formatted(scenario.workspaceId())), token), body));
+	}
+
+	private List<String> tourStartedMessages(String token) throws Exception {
+		String body = mockMvc.perform(bearer(get("/api/notifications"), token))
+			.andExpect(status().isOk())
+			.andReturn().getResponse().getContentAsString();
+		return JsonPath.read(body, "$.items[?(@.type == 'TOUR_STARTED')].message");
 	}
 
 	private ResultActions currentTour() throws Exception {
