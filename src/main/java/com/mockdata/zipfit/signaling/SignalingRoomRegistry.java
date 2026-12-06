@@ -65,6 +65,11 @@ public class SignalingRoomRegistry {
 		broadcastExcept(tourId, null, message);
 	}
 
+	/** JOIN한 그 참여자에게만 보낸다. 접속해 있지 않으면 버린다. */
+	public void sendTo(Long tourId, Long userId, WsMessage message) {
+		find(tourId, userId).filter(this::isJoined).ifPresent(session -> socketSessions.send(session, message));
+	}
+
 	public void close(Long tourId, Long userId, CloseStatus status) {
 		find(tourId, userId).ifPresent(session -> socketSessions.close(session, status));
 	}

@@ -330,6 +330,17 @@ public class RecordingService {
 		return expired.size();
 	}
 
+	/**
+	 * TOUR-11 호스트를 넘기면 넘긴 사람의 열린 구간을 닫는다. 투어 행을 잠근 상태에서 부른다.
+	 * 다음 구간은 새 호스트 기기가 녹화를 시작하며 연다. 닫힌 구간도 잠깐은 넘긴 사람 기기의 늦은 조각을 받는다.
+	 */
+	@Transactional
+	public void closeOpenSegment(Long tourId, Instant now) {
+		recordingRepository.findActiveForUpdate(tourId).ifPresent(recording ->
+			segmentRepository.findFirstByRecordingIdOrderBySegmentNoDesc(recording.getId())
+				.ifPresent(segment -> segment.close(now)));
+	}
+
 	/** TOUR-03 저장 공간이 모자라 녹화 없이 시작한 투어인지 (이 투어의 녹화 행이 없음) */
 	@Transactional(readOnly = true)
 	public boolean isSkipped(Long tourId) {

@@ -101,6 +101,8 @@ public enum ErrorCode {
 	NOT_TOUR_PARTICIPANT(HttpStatus.FORBIDDEN, "투어 참여자가 아닙니다."),
 	ONLY_VISITOR_ALLOWED(HttpStatus.FORBIDDEN, "방문자만 할 수 있습니다."),
 	VISITOR_CANNOT_LEAVE(HttpStatus.CONFLICT, "방문자는 나가기 대신 투어 종료를 이용해주세요."),
+	HOST_HANDOFF_TARGET_UNAVAILABLE(HttpStatus.CONFLICT, "지금 연결된 다른 참여자에게만 호스트를 넘길 수 있습니다."),
+	NO_HOST_HANDOFF_REQUEST(HttpStatus.CONFLICT, "받은 호스트 넘기기 요청이 없거나 시간이 지났습니다."),
 
 	// TOUR-07~09 투어 녹화
 	RECORDING_NOT_FOUND(HttpStatus.NOT_FOUND, "녹화 영상을 찾을 수 없습니다."),

@@ -14,6 +14,7 @@ import com.mockdata.zipfit.common.exception.ErrorCode;
 import com.mockdata.zipfit.support.ScenarioTestSupport;
 import com.mockdata.zipfit.support.TestSocket;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.List;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -140,6 +141,58 @@ class SignalingIntegrationTest extends ScenarioTestSupport {
 		second.send("{\"type\":\"JOIN\"}");
 		assertThat(second.nextOfType("JOINED")).isNotNull();
 		assertThat(second.poll(Duration.ofMillis(200))).isNull();
+	}
+
+	@Test
+	@DisplayName("TOUR-11 호스트 넘기기 요청은 대상에게만, 거절은 요청한 호스트에게만 가고, 넘어가면 모두 HOST_CHANGED를 받는다")
+	void hostHandoffMessages() throws Exception {
+		Long thirdId = userIdOf("third@zipfit.com");
+		mockMvc.perform(bearer(post("/api/tours/%d/participants?recordingConsent=true".formatted(tourId)), third));
+		TestSocket tourHost = joined(guest);
+		TestSocket target = joined(host);
+		TestSocket other = joined(third);
+		target.send("{\"type\":\"CONNECTION_STATE\",\"data\":{\"state\":\"CONNECTED\"}}");
+		tourHost.nextOfType("PEER_STATE");
+
+		requestHandoff();
+		String requested = target.nextOfType("HOST_HANDOFF_REQUESTED");
+		assertThat(JsonPath.<String>read(requested, "$.data.from.nickname")).isEqualTo("손님");
+		assertThat(JsonPath.<String>read(requested, "$.data.expiresAt")).isNotBlank();
+		mockMvc.perform(bearer(post("/api/tours/%d/host-handoff/reject".formatted(tourId)), host));
+		String rejected = tourHost.nextOfType("HOST_HANDOFF_REJECTED");
+		assertThat(JsonPath.<Integer>read(rejected, "$.data.target.userId")).isEqualTo(hostId.intValue());
+
+		requestHandoff();
+		target.nextOfType("HOST_HANDOFF_REQUESTED");
+		mockMvc.perform(bearer(post("/api/tours/%d/host-handoff/accept".formatted(tourId)), host));
+		assertThat(typesBefore(tourHost, "HOST_CHANGED")).doesNotContain("HOST_HANDOFF_REQUESTED");
+		assertThat(typesBefore(target, "HOST_CHANGED")).doesNotContain("HOST_HANDOFF_REJECTED");
+		List<String> otherTypes = typesBefore(other, "HOST_CHANGED");
+		assertThat(otherTypes).doesNotContain("HOST_HANDOFF_REQUESTED", "HOST_HANDOFF_REJECTED");
+		mockMvc.perform(bearer(get("/api/workspaces/%d/tours/current".formatted(workspaceId)), third))
+			.andExpect(jsonPath("$.tour.host.userId").value(hostId))
+			.andExpect(jsonPath("$.tour.participants[?(@.userId == %d)].role".formatted(thirdId)).value("VIEWER"));
+	}
+
+	private void requestHandoff() throws Exception {
+		mockMvc.perform(json(bearer(post("/api/tours/%d/host-handoff".formatted(tourId)), guest),
+			"{\"targetUserId\":%d}".formatted(hostId)));
+	}
+
+	/** type 메시지가 올 때까지 받은 다른 메시지의 type. type 메시지의 내용도 확인한다(HOST_CHANGED). */
+	private List<String> typesBefore(TestSocket socket, String type) throws Exception {
+		List<String> types = new ArrayList<>();
+		while (true) {
+			String message = socket.next();
+			String received = JsonPath.read(message, "$.type");
+			if (received.equals(type)) {
+				assertThat(JsonPath.<Integer>read(message, "$.data.previousHostUserId")).isEqualTo(guestId.intValue());
+				assertThat(JsonPath.<Integer>read(message, "$.data.hostUserId")).isEqualTo(hostId.intValue());
+				assertThat(JsonPath.<String>read(message, "$.data.hostNickname")).isEqualTo("호스트");
+				return types;
+			}
+			types.add(received);
+		}
 	}
 
 	private TestSocket joined(String token) throws Exception {

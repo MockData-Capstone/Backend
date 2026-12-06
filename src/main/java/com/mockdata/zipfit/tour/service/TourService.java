@@ -6,6 +6,7 @@ import com.mockdata.zipfit.common.event.WorkspaceDeletingEvent;
 import com.mockdata.zipfit.common.event.WorkspaceEvent;
 import com.mockdata.zipfit.common.exception.BusinessException;
 import com.mockdata.zipfit.common.exception.ErrorCode;
+import com.mockdata.zipfit.tour.dto.HostHandoffResponse;
 import com.mockdata.zipfit.tour.dto.IceServersResponse;
 import com.mockdata.zipfit.tour.dto.TourHistoryResponse;
 import com.mockdata.zipfit.tour.dto.TourJoinResponse;
@@ -25,7 +26,9 @@ import com.mockdata.zipfit.workspace.service.WorkspaceEventTypes;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.ConcurrentHashMap;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.context.event.EventListener;
@@ -44,6 +47,9 @@ public class TourService {
 
 	public static final String TOUR_STARTED = "TOUR_STARTED";
 	public static final String TOUR_ENDED = "TOUR_ENDED";
+	public static final String TOUR_HOST_CHANGED = "TOUR_HOST_CHANGED";
+	/** TOUR-11 호스트 넘기기 요청은 대상이 이 시간 안에 수락하지 않으면 무효다. */
+	static final Duration HOST_HANDOFF_TIMEOUT = Duration.ofSeconds(60);
 
 	private final TourSessionRepository tourRepository;
 	private final TourParticipantRepository participantRepository;
@@ -54,6 +60,8 @@ public class TourService {
 	private final ApplicationEventPublisher eventPublisher;
 	private final int maxParticipants;
 	private final Duration visitorRejoinTimeout;
+	/** TOUR-11 투어별 대기 중인 호스트 넘기기 요청 1건. 60초짜리라 DB에 두지 않는다. 새로 요청하면 바뀐다. */
+	private final Map<Long, HostHandoffResponse> handoffs = new ConcurrentHashMap<>();
 
 	public TourService(
 		TourSessionRepository tourRepository,
@@ -173,6 +181,68 @@ public class TourService {
 		end(tour, EndReason.VISITOR_ENDED);
 	}
 
+	/**
+	 * TOUR-11 지금 호스트가 연결된 다른 참여자에게 호스트를 넘기자고 요청한다. 대상에게만 알리고,
+	 * 대상이 60초 안에 수락하면 넘어간다. 새로 요청하면 이전 요청은 무효가 된다.
+	 */
+	@Transactional
+	public HostHandoffResponse requestHostHandoff(Long tourId, Long userId, Long targetUserId) {
+		TourSession tour = lockInProgress(tourId, userId);
+		if (!tour.isHost(userId)) {
+			throw new BusinessException(ErrorCode.ONLY_VISITOR_ALLOWED);
+		}
+		TourParticipant target = participantRepository.findByTourIdAndUserId(tourId, targetUserId)
+			.filter(TourParticipant::isActive)
+			.filter(p -> p.getConnectionState() == ConnectionState.CONNECTED)
+			.filter(p -> !tour.isHost(p.getUserId()))
+			.orElseThrow(() -> new BusinessException(ErrorCode.HOST_HANDOFF_TARGET_UNAVAILABLE));
+		HostHandoffResponse request = new HostHandoffResponse(tourId,
+			new TourResponse.Visitor(userId, tour.currentHostNickname()),
+			new TourResponse.Visitor(target.getUserId(), target.getNickname()),
+			Instant.now().plus(HOST_HANDOFF_TIMEOUT));
+		handoffs.put(tourId, request);
+		eventPublisher.publishEvent(new TourEvent(tourId, TourEvent.HOST_HANDOFF_REQUESTED, request));
+		return request;
+	}
+
+	/**
+	 * TOUR-11 요청받은 참여자가 수락하면 호스트와 역할(VISITOR·VIEWER)을 서로 바꾼다.
+	 * 넘긴 사람의 열린 녹화 구간은 닫고, 다음 구간은 새 호스트 기기가 녹화를 시작하며 연다.
+	 * 참여자 모두(HOST_CHANGED)와 그룹 멤버(TOUR_HOST_CHANGED)에게 알린다.
+	 *
+	 * @param now 요청 만료를 판단하고 구간을 닫는 시각
+	 */
+	@Transactional
+	public TourResponse acceptHostHandoff(Long tourId, Long userId, Instant now) {
+		TourSession tour = lockInProgress(tourId, userId);
+		HostHandoffResponse request = pendingHandoffFor(tour, userId, now);
+		TourParticipant newHost = participantRepository.findByTourIdAndUserId(tourId, userId)
+			.filter(TourParticipant::isActive)
+			.orElseThrow(() -> new BusinessException(ErrorCode.NOT_TOUR_PARTICIPANT));
+		handoffs.remove(tourId, request);
+		Long previousHostUserId = tour.currentHostUserId();
+		participantRepository.findByTourIdAndUserId(tourId, previousHostUserId)
+			.ifPresent(p -> p.changeRole(TourRole.VIEWER));
+		newHost.changeRole(TourRole.VISITOR);
+		tour.changeHost(userId, newHost.getNickname());
+		recordingService.closeOpenSegment(tourId, now);
+		participantRepository.flush();
+		TourResponse response = toResponse(tour);
+		eventPublisher.publishEvent(new TourEvent(tourId, TourEvent.HOST_CHANGED,
+			new TourEvent.HostChanged(tourId, previousHostUserId, userId, newHost.getNickname())));
+		eventPublisher.publishEvent(new WorkspaceEvent(tour.getWorkspace().getId(), TOUR_HOST_CHANGED, response));
+		return response;
+	}
+
+	/** TOUR-11 요청받은 참여자가 거절하면 요청한 호스트에게만 알린다. 호스트는 그대로다. */
+	@Transactional
+	public void rejectHostHandoff(Long tourId, Long userId) {
+		TourSession tour = lockInProgress(tourId, userId);
+		HostHandoffResponse request = pendingHandoffFor(tour, userId, Instant.now());
+		handoffs.remove(tourId, request);
+		eventPublisher.publishEvent(new TourEvent(tourId, TourEvent.HOST_HANDOFF_REJECTED, request));
+	}
+
 	/** TOUR-02 보조. 참여 중인 사람에게만 STUN·TURN 정보를 준다. */
 	@Transactional(readOnly = true)
 	public IceServersResponse issueIceServers(Long tourId, Long userId) {
@@ -283,8 +353,11 @@ public class TourService {
 	@Transactional
 	public void onWorkspaceDeleting(WorkspaceDeletingEvent event) {
 		tourRepository.findFirstByWorkspaceIdAndStatus(event.workspaceId(), TourStatus.IN_PROGRESS)
-			.ifPresent(tour -> eventPublisher.publishEvent(new TourEvent(tour.getId(), TourEvent.TOUR_ENDED,
-				new TourEvent.TourEnded(tour.getId(), EndReason.WORKSPACE_DELETED))));
+			.ifPresent(tour -> {
+				handoffs.remove(tour.getId());
+				eventPublisher.publishEvent(new TourEvent(tour.getId(), TourEvent.TOUR_ENDED,
+					new TourEvent.TourEnded(tour.getId(), EndReason.WORKSPACE_DELETED)));
+			});
 		participantRepository.deleteAllByWorkspaceId(event.workspaceId());
 		tourRepository.deleteAllByWorkspaceId(event.workspaceId());
 	}
@@ -300,12 +373,22 @@ public class TourService {
 	private void end(TourSession tour, EndReason reason) {
 		Instant now = Instant.now();
 		tour.end(reason, now);
+		handoffs.remove(tour.getId());
 		participantRepository.findAllByTourIdOrderByIdAsc(tour.getId()).stream()
 			.filter(TourParticipant::isActive)
 			.forEach(p -> p.leave(now));
 		TourEvent.TourEnded ended = new TourEvent.TourEnded(tour.getId(), reason);
 		eventPublisher.publishEvent(new TourEvent(tour.getId(), TourEvent.TOUR_ENDED, ended));
 		eventPublisher.publishEvent(new WorkspaceEvent(tour.getWorkspace().getId(), TOUR_ENDED, ended));
+	}
+
+	/** TOUR-11 이 참여자가 받았고 시간이 지나지 않은 요청. 요청한 사람이 이제 호스트가 아니면 무효다. */
+	private HostHandoffResponse pendingHandoffFor(TourSession tour, Long userId, Instant now) {
+		return Optional.ofNullable(handoffs.get(tour.getId()))
+			.filter(r -> r.target().userId().equals(userId))
+			.filter(r -> r.expiresAt().isAfter(now))
+			.filter(r -> tour.isHost(r.from().userId()))
+			.orElseThrow(() -> new BusinessException(ErrorCode.NO_HOST_HANDOFF_REQUEST));
 	}
 
 	private TourSession lockInProgress(Long tourId, Long userId) {
