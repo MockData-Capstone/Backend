@@ -500,6 +500,26 @@ class RecordingIntegrationTest extends ScenarioTestSupport {
 			.andExpect(jsonPath("$.items[1].sender").doesNotExist());
 	}
 
+	@Test
+	@DisplayName("TOUR-08 녹화 목록과 진행 중 녹화에 본 후보지(투어를 시작할 때 저장한 이름)를 담고, 후보지 없이 시작했으면 비운다")
+	void recordingCandidate() throws Exception {
+		Long withoutCandidate = recordedClip();
+		startTour(guest);
+		// 투어 시작 때 저장하는 후보지 ID·이름 칸을 직접 채운다(후보지 선택 시작은 TourChatIntegrationTest에서 확인).
+		jdbcTemplate.update("update tour_session set candidate_id = 77, candidate_name = '계명대역 북쪽' where id = ?", tourId);
+		mockMvc.perform(bearer(get("/api/workspaces/%d/tours/current".formatted(workspaceId)), host))
+			.andExpect(jsonPath("$.tour.recording.candidate.candidateId").value(77))
+			.andExpect(jsonPath("$.tour.recording.candidate.name").value("계명대역 북쪽"));
+		Long withCandidate = recordedClip();
+
+		mockMvc.perform(bearer(get("/api/workspaces/%d/recordings".formatted(workspaceId)), third))
+			.andExpect(jsonPath("$.items.length()").value(2))
+			.andExpect(jsonPath("$.items[0].recordingId").value(withCandidate))
+			.andExpect(jsonPath("$.items[0].candidate.name").value("계명대역 북쪽"))
+			.andExpect(jsonPath("$.items[1].recordingId").value(withoutCandidate))
+			.andExpect(jsonPath("$.items[1].candidate").doesNotExist());
+	}
+
 	private void setSentAt(String clientMessageId, Instant at) {
 		jdbcTemplate.update("update chat_message set created_at = ? where client_message_id = ?", Timestamp.from(at),
 			clientMessageId);

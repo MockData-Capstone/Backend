@@ -218,8 +218,12 @@ public class RecordingService {
 		Map<Long, List<RecordingSegment>> segments = segmentRepository.findAllByRecordingIdInOrderBySegmentNoAsc(recordingIds)
 			.stream()
 			.collect(Collectors.groupingBy(RecordingSegment::getRecordingId));
+		Map<Long, TourSession> tours = tourRepository.findAllById(recordings.stream().map(TourRecording::getTourId).toList())
+			.stream()
+			.collect(Collectors.toMap(TourSession::getId, t -> t));
 		return recordings.stream()
-			.map(r -> toResponse(r, consents.getOrDefault(r.getId(), List.of()), segments.getOrDefault(r.getId(), List.of())))
+			.map(r -> toResponse(r, candidateOf(tours.get(r.getTourId())), consents.getOrDefault(r.getId(), List.of()),
+				segments.getOrDefault(r.getId(), List.of())))
 			.toList();
 	}
 
@@ -477,16 +481,24 @@ public class RecordingService {
 	}
 
 	private RecordingResponse toResponse(TourRecording recording) {
-		return toResponse(recording, consentRepository.findAllByRecordingIdOrderByIdAsc(recording.getId()),
+		return toResponse(recording, candidateOf(tourRepository.findById(recording.getTourId()).orElse(null)),
+			consentRepository.findAllByRecordingIdOrderByIdAsc(recording.getId()),
 			segmentRepository.findAllByRecordingIdOrderBySegmentNoAsc(recording.getId()));
 	}
 
-	private static RecordingResponse toResponse(TourRecording r, List<RecordingConsent> consents,
-		List<RecordingSegment> segments) {
+	/** A7 녹화 목록에 보여 줄 본 후보지. 투어를 시작할 때 저장한 ID와 이름이다 (후보지가 지워져도 남음). */
+	private static TourResponse.TourCandidate candidateOf(TourSession tour) {
+		return tour == null || tour.getCandidateId() == null ? null
+			: new TourResponse.TourCandidate(tour.getCandidateId(), tour.getCandidateName());
+	}
+
+	private static RecordingResponse toResponse(TourRecording r, TourResponse.TourCandidate candidate,
+		List<RecordingConsent> consents, List<RecordingSegment> segments) {
 		return new RecordingResponse(
 			r.getId(),
 			r.getTourId(),
 			r.getWorkspaceId(),
+			candidate,
 			r.getStatus(),
 			new TourResponse.Visitor(r.getRecorderUserId(), r.getRecorderNickname()),
 			PURPOSE,
