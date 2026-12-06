@@ -112,7 +112,7 @@ flowchart TD
 | **Language / Build** | Java 21, Gradle (Groovy DSL), Lombok |
 | **Framework** | Spring Boot 4.1.1 (Web MVC, WebSocket, Validation, Mail) |
 | **인증** | Spring Security, BCrypt, JWT (jjwt 0.12, 접근 토큰 30분 + 재발급 토큰 14일 httpOnly 쿠키), 카카오·구글 OAuth 2.0 |
-| **DB** | Spring Data JPA + PostgreSQL (배포: AWS RDS 서울, 팀 개발: Neon). 혼자 개발할 때는 H2(PostgreSQL 모드)도 된다 |
+| **DB** | Spring Data JPA + PostgreSQL (배포: AWS RDS 서울, 개발: 로컬 PostgreSQL). 혼자 빠르게 돌릴 때는 H2(PostgreSQL 모드)도 된다 |
 | **실시간** | 순수 WebSocket 3종 (`/ws/workspaces`, `/ws/signaling`, `/ws/notifications`). STOMP는 쓰지 않는다 |
 | **WebRTC** | 브라우저 내장 WebRTC + STUN(구글 공개) + TURN(coturn, 시간 제한 자격증명) |
 | **외부 연동** | 카카오 로컬 장소 검색(소음 추정), 브이월드 GIS건물통합정보(일조 추정), Gmail SMTP(비밀번호 재설정 메일) |
@@ -172,7 +172,7 @@ docker run -d --name zipfit-db \
 
 # 3. 비밀값 설정: Backend/.env 를 만들고 KEY=VALUE 로 적는다 (아래 '환경 변수' 섹션 참고)
 #    필요한 키 목록은 src/main/resources/application.properties 맨 위 주석에 있다.
-#    Neon 대신 H2로 혼자 돌릴 때: DB_URL=jdbc:h2:mem:zipfit;MODE=PostgreSQL;DATABASE_TO_LOWER=TRUE;DB_CLOSE_DELAY=-1, DB_USERNAME=sa
+#    PostgreSQL 없이 H2로 혼자 돌릴 때: DB_URL=jdbc:h2:mem:zipfit;MODE=PostgreSQL;DATABASE_TO_LOWER=TRUE;DB_CLOSE_DELAY=-1, DB_USERNAME=sa
 
 # 4. 실행
 ./gradlew bootRun
@@ -189,9 +189,9 @@ docker run -d --name zipfit-db \
 java -jar build/libs/*.jar
 ```
 
-테스트는 Neon과 같은 **PostgreSQL**에서 돈다. 설정은 `application.properties`를 그대로 쓰고, DB만 테스트 전용 DB로 바꾼다(`build.gradle`의 `test` 태스크).
+테스트는 배포 DB(RDS)와 같은 **PostgreSQL**에서 돈다. 설정은 `application.properties`를 그대로 쓰고, DB만 테스트 전용 DB로 바꾼다(`build.gradle`의 `test` 태스크).
 
-> ⚠️ 테스트는 끝날 때마다 **모든 테이블을 비운다**(`AuthTestSupport.cleanUp()`). 운영 Neon(`DB_URL`)으로 돌리면 데이터가 지워지므로, `TEST_DB_URL`이 `DB_URL`과 같으면 빌드가 멈춘다.
+> ⚠️ 테스트는 끝날 때마다 **모든 테이블을 비운다**(`AuthTestSupport.cleanUp()`). 앱 DB(`DB_URL`)로 돌리면 데이터가 지워지므로, `TEST_DB_URL`이 `DB_URL`과 같으면 빌드가 멈춘다.
 
 | 변수 (`.env` 또는 환경 변수) | 기본값 |
 |---|---|
@@ -201,7 +201,7 @@ java -jar build/libs/*.jar
 
 - 배포(AWS EC2 + Docker): [`deploy/README.md`](./deploy/README.md) 참고
 - CI(GitHub Actions): PR과 `develop`·`main` 푸시마다 PostgreSQL 컨테이너를 새로 띄워 전체 테스트를 돌린다. 설정할 것이 없다.
-- 로컬(선택): `TEST_DB_URL`이 없으면 테스트를 건너뛴다(경고만 나오고 빌드는 통과). 로컬에서도 돌리려면 내 PostgreSQL에 빈 DB `zipfit_test`를 만들거나, Neon에서 **테스트용 브랜치**를 따로 만들어 그 주소를 `TEST_DB_URL`에 넣는다. 테스트가 테이블을 비우므로 여러 사람이 같은 테스트 DB를 동시에 쓰지 않는다.
+- 로컬(선택): `TEST_DB_URL`이 없으면 테스트를 건너뛴다(경고만 나오고 빌드는 통과). 로컬에서도 돌리려면 내 PostgreSQL에 빈 DB `zipfit_test`를 만들어 그 주소를 `TEST_DB_URL`에 넣는다. 테스트가 테이블을 비우므로 여러 사람이 같은 테스트 DB를 동시에 쓰지 않는다.
 
 ---
 
