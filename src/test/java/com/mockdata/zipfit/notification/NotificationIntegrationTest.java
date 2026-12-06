@@ -2,8 +2,12 @@ package com.mockdata.zipfit.notification;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doReturn;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -15,10 +19,16 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import com.jayway.jsonpath.JsonPath;
 import com.mockdata.zipfit.chat.socket.WorkspaceSessionRegistry;
 import com.mockdata.zipfit.common.exception.ErrorCode;
+import com.mockdata.zipfit.notification.entity.Notification;
+import com.mockdata.zipfit.notification.entity.NotificationType;
+import com.mockdata.zipfit.notification.repository.NotificationRepository;
+import com.mockdata.zipfit.notification.service.ChatNotificationScheduler;
 import com.mockdata.zipfit.notification.service.WebPushSender;
 import com.mockdata.zipfit.notification.socket.NotificationSessionRegistry;
 import com.mockdata.zipfit.support.ScenarioTestSupport;
 import com.mockdata.zipfit.support.TestSocket;
+import java.time.Duration;
+import java.time.Instant;
 import java.util.List;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -40,6 +50,10 @@ class NotificationIntegrationTest extends ScenarioTestSupport {
 	WebPushSender webPushSender;
 	@Autowired
 	NotificationSessionRegistry notificationSessions;
+	@Autowired
+	ChatNotificationScheduler chatNotifications;
+	@Autowired
+	NotificationRepository notificationRepository;
 
 	@Test
 	@DisplayName("새 멤버 입장은 기존 멤버에게만 알리고, 들어온 본인에게는 보내지 않는다")
@@ -69,9 +83,12 @@ class NotificationIntegrationTest extends ScenarioTestSupport {
 		Long guestId = userIdOf("guest@zipfit.com");
 		Long hostId = userIdOf("host@zipfit.com");
 		mockMvc.perform(bearer(patch("/api/notifications/read-all"), host));
+		subscribe(host, "https://push.example/host").andExpect(status().isCreated());
 
 		chatService.send(workspaceId, guestId, "c-1", "안녕");
 		chatService.send(workspaceId, guestId, "c-2", "성수 어때");
+		// 알림함은 바로 남고, 웹 푸시는 묶어서 나중에 보낸다 (chatPushAfterQuiet).
+		verify(webPushSender, never()).send(any(), any());
 		String body = notifications(host).andReturn().getResponse().getContentAsString();
 		List<String> types = JsonPath.read(body, "$.items[?(@.read == false)].type");
 		assertThat(types).containsExactly("NEW_MESSAGE");
@@ -85,6 +102,102 @@ class NotificationIntegrationTest extends ScenarioTestSupport {
 		doReturn(true).when(workspaceSessions).isConnected(eq(workspaceId), eq(hostId));
 		chatService.send(workspaceId, guestId, "c-3", "보고 있지?");
 		mockMvc.perform(bearer(get("/api/notifications/unread-count"), host)).andExpect(jsonPath("$.unreadCount").value(0));
+	}
+
+	@Test
+	@DisplayName("채팅 푸시는 그룹 대화가 2분 조용해지면 1번 보내고, 같은 사람에게 같은 그룹 푸시는 5분에 최대 1번이다")
+	void chatPushAfterQuiet() throws Exception {
+		ChatRoom room = chatRoom("조용알림방");
+		chatService.send(room.workspaceId(), room.guestId(), "c-1", "안녕");
+		Instant before = Instant.now();
+		chatService.send(room.workspaceId(), room.guestId(), "c-2", "성수 어때");
+		Instant after = Instant.now();
+
+		chatNotifications.check(before.plusSeconds(119));
+		verify(webPushSender, never()).send(any(), any());
+		chatNotifications.check(after.plus(Duration.ofMinutes(2)));
+		verify(webPushSender).send(any(), argThat(n -> n.message().equals("새 메시지가 2개 있습니다.")));
+		chatNotifications.check(after.plus(Duration.ofMinutes(3)));
+		verify(webPushSender, times(1)).send(any(), any());
+
+		// 2분 시점에 푸시한 뒤 새 메시지가 와도 5분이 지나기 전(7분 시점 전)에는 다시 보내지 않는다.
+		chatService.send(room.workspaceId(), room.guestId(), "c-3", "어때?");
+		chatNotifications.check(after.plus(Duration.ofMinutes(6)));
+		verify(webPushSender, times(1)).send(any(), any());
+		chatNotifications.check(after.plus(Duration.ofMinutes(7)));
+		verify(webPushSender).send(any(), argThat(n -> n.message().equals("새 메시지가 3개 있습니다.")));
+		verify(webPushSender, times(2)).send(any(), any());
+	}
+
+	@Test
+	@DisplayName("대화가 10분 내내 이어져도 채팅 푸시는 첫 대기 뒤 10분에 1번 보낸다")
+	void chatPushDuringLongConversation() throws Exception {
+		ChatRoom room = chatRoom("긴대화방");
+		Instant start = Instant.now();
+		chatService.send(room.workspaceId(), room.guestId(), "c-1", "안녕");
+		Notification unread = notificationRepository.findFirstByUserIdAndWorkspaceIdAndTypeAndReadFalse(
+			room.hostId(), room.workspaceId(), NotificationType.NEW_MESSAGE).orElseThrow();
+
+		// 1분마다 메시지가 오는 대화: 메시지 시각을 정해 NotificationTrigger와 같은 메서드로 대기 목록에 넣는다.
+		for (int minute = 1; minute <= 9; minute++) {
+			Instant at = start.plus(Duration.ofMinutes(minute));
+			chatNotifications.onChatMessage(room.workspaceId(), List.of(unread), at);
+			chatNotifications.check(at.plusSeconds(30));
+		}
+		verify(webPushSender, never()).send(any(), any());
+		for (int minute = 10; minute <= 14; minute++) {
+			Instant at = start.plus(Duration.ofMinutes(minute));
+			chatNotifications.onChatMessage(room.workspaceId(), List.of(unread), at);
+			chatNotifications.check(at.plusSeconds(30));
+		}
+		verify(webPushSender, times(1)).send(any(), any());
+	}
+
+	@Test
+	@DisplayName("푸시를 기다리는 사이 그룹 화면을 열었으면, 다시 닫았어도 채팅 푸시를 보내지 않는다")
+	void chatPushSkippedAfterOpeningWorkspace() throws Exception {
+		ChatRoom room = chatRoom("화면열기방");
+		chatService.send(room.workspaceId(), room.guestId(), "c-1", "안녕");
+		Instant after = Instant.now();
+
+		TestSocket socket = TestSocket.connect("ws://localhost:%d/ws/workspaces?workspaceId=%d&token=%s"
+			.formatted(port, room.workspaceId(), room.host()));
+		awaitWorkspaceConnected(room.workspaceId(), room.hostId(), true);
+		socket.close();
+		awaitWorkspaceConnected(room.workspaceId(), room.hostId(), false);
+
+		chatNotifications.check(after.plus(Duration.ofMinutes(2)));
+		verify(webPushSender, never()).send(any(), any());
+	}
+
+	@Test
+	@DisplayName("푸시를 기다리는 사이 새 메시지 알림을 읽었으면 채팅 푸시를 보내지 않는다")
+	void chatPushSkippedAfterRead() throws Exception {
+		ChatRoom room = chatRoom("읽음방");
+		chatService.send(room.workspaceId(), room.guestId(), "c-1", "안녕");
+		Instant after = Instant.now();
+		Notification unread = notificationRepository.findFirstByUserIdAndWorkspaceIdAndTypeAndReadFalse(
+			room.hostId(), room.workspaceId(), NotificationType.NEW_MESSAGE).orElseThrow();
+		mockMvc.perform(bearer(patch("/api/notifications/%d/read".formatted(unread.getId())), room.host()))
+			.andExpect(status().isOk());
+
+		chatNotifications.check(after.plus(Duration.ofMinutes(2)));
+		verify(webPushSender, never()).send(any(), any());
+	}
+
+	@Test
+	@DisplayName("한 사람의 채팅 푸시가 실패해도 다른 멤버에게는 보낸다")
+	void chatPushFailureIsolated() throws Exception {
+		ChatRoom room = chatRoom("푸시실패방");
+		String third = joinMember(room.host(), room.workspaceId(), "third@zipfit.com", "셋째");
+		Long thirdId = userIdOf("third@zipfit.com");
+		subscribe(third, "https://push.example/third").andExpect(status().isCreated());
+		doThrow(new IllegalStateException("푸시 서버 오류")).when(webPushSender)
+			.send(argThat(s -> s != null && room.hostId().equals(s.getUserId())), any());
+
+		chatService.send(room.workspaceId(), room.guestId(), "c-1", "안녕");
+		chatNotifications.check(Instant.now().plus(Duration.ofMinutes(2)));
+		verify(webPushSender).send(argThat(s -> s != null && thirdId.equals(s.getUserId())), any());
 	}
 
 	@Test
@@ -200,5 +313,24 @@ class NotificationIntegrationTest extends ScenarioTestSupport {
 		for (int i = 0; i < 100 && !notificationSessions.isConnected(userId); i++) {
 			Thread.sleep(20);
 		}
+	}
+
+	private void awaitWorkspaceConnected(Long workspaceId, Long userId, boolean connected) throws InterruptedException {
+		for (int i = 0; i < 100 && workspaceSessions.isConnected(workspaceId, userId) != connected; i++) {
+			Thread.sleep(20);
+		}
+		assertThat(workspaceSessions.isConnected(workspaceId, userId)).isEqualTo(connected);
+	}
+
+	/** 호스트(웹 푸시 구독 있음)와 손님이 있는 그룹. 구독은 손님이 들어온 뒤라 입장 알림 푸시는 없다. */
+	private ChatRoom chatRoom(String name) throws Exception {
+		String host = signupLocal("host@zipfit.com", "password1", "호스트").accessToken();
+		Long workspaceId = createWorkspace(host, name);
+		joinMember(host, workspaceId, "guest@zipfit.com", "손님");
+		subscribe(host, "https://push.example/host").andExpect(status().isCreated());
+		return new ChatRoom(host, userIdOf("host@zipfit.com"), userIdOf("guest@zipfit.com"), workspaceId);
+	}
+
+	private record ChatRoom(String host, Long hostId, Long guestId, Long workspaceId) {
 	}
 }
