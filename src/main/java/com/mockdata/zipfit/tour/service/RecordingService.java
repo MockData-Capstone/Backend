@@ -29,6 +29,7 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -205,11 +206,14 @@ public class RecordingService {
 		workspaceAccess.requireMember(workspaceId, userId);
 		List<TourRecording> recordings = recordingRepository
 			.findAllByWorkspaceIdAndStatusAndChunkCountGreaterThanOrderByIdDesc(workspaceId, RecordingStatus.COMPLETED, 0);
-		Map<Long, List<RecordingConsent>> consents = consentRepository
-			.findAllByRecordingIdInOrderByIdAsc(recordings.stream().map(TourRecording::getId).toList()).stream()
+		List<Long> recordingIds = recordings.stream().map(TourRecording::getId).toList();
+		Map<Long, List<RecordingConsent>> consents = consentRepository.findAllByRecordingIdInOrderByIdAsc(recordingIds).stream()
 			.collect(Collectors.groupingBy(RecordingConsent::getRecordingId));
+		Map<Long, List<RecordingSegment>> segments = segmentRepository.findAllByRecordingIdInOrderBySegmentNoAsc(recordingIds)
+			.stream()
+			.collect(Collectors.groupingBy(RecordingSegment::getRecordingId));
 		return recordings.stream()
-			.map(r -> toResponse(r, consents.getOrDefault(r.getId(), List.of())))
+			.map(r -> toResponse(r, consents.getOrDefault(r.getId(), List.of()), segments.getOrDefault(r.getId(), List.of())))
 			.toList();
 	}
 
@@ -379,11 +383,15 @@ public class RecordingService {
 		deleteAll(recordingRepository.findAllByWorkspaceId(event.workspaceId()));
 	}
 
-	/** AUTH-06 탈퇴한 회원이 녹화한 영상을 지운다(영상에는 방문자의 카메라·음성만 담긴다). */
+	/** AUTH-06 탈퇴한 회원이 녹화한 영상을 지운다. 첫 구간 녹화자이거나 한 구간이라도 녹화했으면 녹화 전체를 지운다. */
 	@EventListener
 	@Transactional
 	public void onUserWithdrawing(UserWithdrawingEvent event) {
-		deleteAll(recordingRepository.findAllByRecorderUserId(event.userId()));
+		Map<Long, TourRecording> recordings = new LinkedHashMap<>();
+		recordingRepository.findAllByRecorderUserId(event.userId()).forEach(r -> recordings.put(r.getId(), r));
+		recordingRepository.findAllById(segmentRepository.findRecordingIdsByRecorderUserId(event.userId()))
+			.forEach(r -> recordings.putIfAbsent(r.getId(), r));
+		deleteAll(List.copyOf(recordings.values()));
 	}
 
 	/** 녹화를 끝내고 열려 있는 구간을 닫는다. 닫힌 구간도 잠깐은 늦게 온 조각을 받는다. */
@@ -436,10 +444,12 @@ public class RecordingService {
 	}
 
 	private RecordingResponse toResponse(TourRecording recording) {
-		return toResponse(recording, consentRepository.findAllByRecordingIdOrderByIdAsc(recording.getId()));
+		return toResponse(recording, consentRepository.findAllByRecordingIdOrderByIdAsc(recording.getId()),
+			segmentRepository.findAllByRecordingIdOrderBySegmentNoAsc(recording.getId()));
 	}
 
-	private static RecordingResponse toResponse(TourRecording r, List<RecordingConsent> consents) {
+	private static RecordingResponse toResponse(TourRecording r, List<RecordingConsent> consents,
+		List<RecordingSegment> segments) {
 		return new RecordingResponse(
 			r.getId(),
 			r.getTourId(),
@@ -458,8 +468,23 @@ public class RecordingService {
 			r.getExpiresAt(),
 			consents.stream()
 				.map(c -> new RecordingResponse.Consent(c.getUserId(), c.getNickname(), c.getDecision(), c.getRespondedAt()))
-				.toList()
+				.toList(),
+			segmentsOf(r, segments)
 		);
+	}
+
+	/** 구간 행이 없고 조각이 있으면 DB 저장 전에 디스크에 저장한 옛 녹화라 녹화 값으로 0번 구간 하나를 만든다. */
+	private static List<RecordingResponse.Segment> segmentsOf(TourRecording r, List<RecordingSegment> segments) {
+		if (segments.isEmpty() && r.getChunkCount() > 0) {
+			return List.of(new RecordingResponse.Segment(0, new TourResponse.Visitor(r.getRecorderUserId(),
+				r.getRecorderNickname()), r.getMimeType(), r.getChunkCount(), r.getSizeBytes(), r.getStartedAt(),
+				r.getEndedAt()));
+		}
+		return segments.stream()
+			.map(s -> new RecordingResponse.Segment(s.getSegmentNo(),
+				new TourResponse.Visitor(s.getRecorderUserId(), s.getRecorderNickname()), s.getMimeType(), s.getChunkCount(),
+				s.getSizeBytes(), s.getStartedAt(), s.getEndedAt()))
+			.toList();
 	}
 
 	/** 코덱 정보를 뺀 형식 (video/webm;codecs=vp8,opus → video/webm) */

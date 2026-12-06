@@ -175,6 +175,7 @@ class RecordingIntegrationTest extends ScenarioTestSupport {
 		mockMvc.perform(bearer(get("/api/workspaces/%d/recordings".formatted(workspaceId)), third))
 			.andExpect(jsonPath("$.items.length()").value(1))
 			.andExpect(jsonPath("$.items[0].status").value("COMPLETED"))
+			.andExpect(jsonPath("$.items[0].segments.length()").value(1))
 			.andExpect(jsonPath("$.items[0].sizeBytes").value(11))
 			.andExpect(jsonPath("$.items[0].recorder.nickname").value("손님"))
 			.andExpect(jsonPath("$.items[0].expiresAt").exists());
@@ -215,6 +216,17 @@ class RecordingIntegrationTest extends ScenarioTestSupport {
 		endTour();
 		assertThat(segmentRepository.findByRecordingIdAndSegmentNo(recordingId, 1).orElseThrow().getEndedAt()).isNotNull();
 		assertThat(recordingRepository.findById(recordingId).orElseThrow().getSizeBytes()).isEqualTo(8);
+		mockMvc.perform(bearer(get("/api/workspaces/%d/recordings".formatted(workspaceId)), third))
+			.andExpect(jsonPath("$.items[0].chunkCount").value(4))
+			.andExpect(jsonPath("$.items[0].segments.length()").value(2))
+			.andExpect(jsonPath("$.items[0].segments[0].segmentNo").value(0))
+			.andExpect(jsonPath("$.items[0].segments[0].recorder.nickname").value("손님"))
+			.andExpect(jsonPath("$.items[0].segments[0].mimeType").value("video/webm;codecs=vp8,opus"))
+			.andExpect(jsonPath("$.items[0].segments[0].chunkCount").value(3))
+			.andExpect(jsonPath("$.items[0].segments[0].sizeBytes").value(6))
+			.andExpect(jsonPath("$.items[0].segments[0].endedAt").exists())
+			.andExpect(jsonPath("$.items[0].segments[1].segmentNo").value(1))
+			.andExpect(jsonPath("$.items[0].segments[1].sizeBytes").value(2));
 
 		video(third, recordingId, 0).andExpect(content().string("abcdef"));
 		video(third, recordingId, 1).andExpect(content().string("XY"));
@@ -262,6 +274,11 @@ class RecordingIntegrationTest extends ScenarioTestSupport {
 		jdbcTemplate.update("update tour_recording set mime_type = 'video/webm;codecs=vp8', chunk_count = 2, size_bytes = 8"
 			+ " where id = ?", recordingId);
 
+		mockMvc.perform(bearer(get("/api/workspaces/%d/recordings".formatted(workspaceId)), third))
+			.andExpect(jsonPath("$.items[0].segments.length()").value(1))
+			.andExpect(jsonPath("$.items[0].segments[0].segmentNo").value(0))
+			.andExpect(jsonPath("$.items[0].segments[0].chunkCount").value(2))
+			.andExpect(jsonPath("$.items[0].segments[0].sizeBytes").value(8));
 		video(third, recordingId, 0)
 			.andExpect(status().isOk())
 			.andExpect(header().string("Content-Type", "video/webm"))
@@ -355,6 +372,26 @@ class RecordingIntegrationTest extends ScenarioTestSupport {
 		assertThat(recordingService.deleteExpired(Instant.now().plus(Duration.ofDays(31)))).isEqualTo(1);
 		assertThat(recordingRepository.findById(second)).isEmpty();
 		assertThat(rowsOf(second)).isZero();
+	}
+
+	@Test
+	@DisplayName("AUTH-06 탈퇴하면 그 회원이 첫 구간을 녹화했거나 한 구간이라도 녹화한 녹화를 지운다")
+	void withdrawalDeletesRecordings() throws Exception {
+		Long first = recordedClip();
+		startTour(guest);
+		Long second = recordedClip();
+		// 호스트를 넘겨 셋째가 녹화한 구간이 있는 경우 (PR 7 전이라 DB에서 녹화자를 바꿔 만든다)
+		jdbcTemplate.update("update recording_segment set recorder_user_id = ? where recording_id = ?",
+			userIdOf("third@zipfit.com"), second);
+
+		mockMvc.perform(bearer(delete("/api/users/me"), third)).andExpect(status().isNoContent());
+		assertThat(recordingRepository.findById(second)).isEmpty();
+		assertThat(rowsOf(second)).isZero();
+		assertThat(recordingRepository.findById(first)).isPresent();
+
+		mockMvc.perform(bearer(delete("/api/users/me"), guest)).andExpect(status().isNoContent());
+		assertThat(recordingRepository.findById(first)).isEmpty();
+		assertThat(rowsOf(first)).isZero();
 	}
 
 	/** 투어를 시작하고 서버가 만든 녹화 ID를 기억한다. */
