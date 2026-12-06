@@ -3,6 +3,7 @@ package com.mockdata.zipfit.tour.dto;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
+import java.time.Instant;
 
 /** 투어 녹화 요청 본문 (TOUR-07) */
 public final class RecordingRequests {
@@ -18,6 +19,14 @@ public final class RecordingRequests {
 
 	/** 구간 열기 결과. 조각은 이 구간 번호로 0번부터 올린다. */
 	public record SegmentResult(int segmentNo) {
+	}
+
+	/**
+	 * 재생 티켓. 구간 영상 주소에 ?ticket=으로 붙인다(TOUR-08).
+	 *
+	 * @param expiresAt 이 시각이 지나면 영상 요청이 401(RECORDING_TICKET_INVALID)이 되므로 새로 받는다
+	 */
+	public record TicketResult(String ticket, Instant expiresAt) {
 	}
 
 	/** 조각 업로드 결과 (이 구간의 조각 수·크기) */

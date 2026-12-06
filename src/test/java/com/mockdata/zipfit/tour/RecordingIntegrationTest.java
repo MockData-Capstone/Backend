@@ -19,6 +19,7 @@ import com.mockdata.zipfit.support.ScenarioTestSupport;
 import com.mockdata.zipfit.tour.repository.RecordingSegmentRepository;
 import com.mockdata.zipfit.tour.repository.TourRecordingRepository;
 import com.mockdata.zipfit.tour.service.RecordingService;
+import com.mockdata.zipfit.tour.service.RecordingTicketService;
 import com.mockdata.zipfit.tour.service.RecordingVault;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
@@ -39,6 +40,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
+import org.springframework.test.web.servlet.RequestBuilder;
 import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.test.util.ReflectionTestUtils;
 
@@ -57,6 +59,8 @@ class RecordingIntegrationTest extends ScenarioTestSupport {
 	RecordingSegmentRepository segmentRepository;
 	@Autowired
 	RecordingVault vault;
+	@Autowired
+	RecordingTicketService ticketService;
 	@Autowired
 	JdbcTemplate jdbcTemplate;
 
@@ -174,14 +178,15 @@ class RecordingIntegrationTest extends ScenarioTestSupport {
 			.andExpect(jsonPath("$.items[0].sizeBytes").value(11))
 			.andExpect(jsonPath("$.items[0].recorder.nickname").value("손님"))
 			.andExpect(jsonPath("$.items[0].expiresAt").exists());
-		mockMvc.perform(bearer(get(videoPath(recordingId, 0)), third))
+		video(third, recordingId, 0)
 			.andExpect(status().isOk())
 			.andExpect(header().string("Content-Type", "video/webm"))
+			.andExpect(header().string("Accept-Ranges", "bytes"))
 			.andExpect(header().string("Cache-Control", "no-store"))
 			.andExpect(content().string("helloworld!"));
 
 		String outsider = signupLocal("out@zipfit.com", "password1", "외부인").accessToken();
-		mockMvc.perform(bearer(get(videoPath(recordingId, 0)), outsider))
+		mockMvc.perform(bearer(post(ticketPath(recordingId)), outsider))
 			.andExpect(status().isForbidden());
 		mockMvc.perform(bearer(get("/api/workspaces/%d/recordings".formatted(workspaceId)), outsider))
 			.andExpect(status().isForbidden());
@@ -211,9 +216,9 @@ class RecordingIntegrationTest extends ScenarioTestSupport {
 		assertThat(segmentRepository.findByRecordingIdAndSegmentNo(recordingId, 1).orElseThrow().getEndedAt()).isNotNull();
 		assertThat(recordingRepository.findById(recordingId).orElseThrow().getSizeBytes()).isEqualTo(8);
 
-		mockMvc.perform(bearer(get(videoPath(recordingId, 0)), third)).andExpect(content().string("abcdef"));
-		mockMvc.perform(bearer(get(videoPath(recordingId, 1)), third)).andExpect(content().string("XY"));
-		mockMvc.perform(bearer(get(videoPath(recordingId, 2)), third))
+		video(third, recordingId, 0).andExpect(content().string("abcdef"));
+		video(third, recordingId, 1).andExpect(content().string("XY"));
+		video(third, recordingId, 2)
 			.andExpect(status().isNotFound())
 			.andExpect(jsonPath("$.code").value(ErrorCode.RECORDING_NOT_FOUND.name()));
 	}
@@ -241,7 +246,7 @@ class RecordingIntegrationTest extends ScenarioTestSupport {
 		Long clip = recordedClip();
 		jdbcTemplate.update("delete from recording_chunk where recording_id = ?", clip);
 
-		mockMvc.perform(bearer(get(videoPath(clip, 0)), third))
+		video(third, clip, 0)
 			.andExpect(status().isNotFound())
 			.andExpect(jsonPath("$.code").value(ErrorCode.RECORDING_VIDEO_MISSING.name()));
 	}
@@ -257,14 +262,80 @@ class RecordingIntegrationTest extends ScenarioTestSupport {
 		jdbcTemplate.update("update tour_recording set mime_type = 'video/webm;codecs=vp8', chunk_count = 2, size_bytes = 8"
 			+ " where id = ?", recordingId);
 
-		mockMvc.perform(bearer(get(videoPath(recordingId, 0)), third))
+		video(third, recordingId, 0)
 			.andExpect(status().isOk())
 			.andExpect(header().string("Content-Type", "video/webm"))
 			.andExpect(content().string("oldvideo"));
-		mockMvc.perform(bearer(get(videoPath(recordingId, 1)), third)).andExpect(status().isNotFound());
+		video(third, recordingId, 1).andExpect(status().isNotFound());
 
 		mockMvc.perform(bearer(delete("/api/recordings/" + recordingId), host)).andExpect(status().isNoContent());
 		assertThat(RECORDING_DIR.resolve(storageKey)).doesNotExist();
+	}
+
+	@Test
+	@DisplayName("TOUR-08 Range 요청에는 206으로 조각 경계를 넘는 부분만 보내고, 형식이 틀리거나 범위 밖이면 416이다")
+	void rangeRequests() throws Exception {
+		openSegment(guest, recordingId);
+		uploadChunk(guest, recordingId, 0, 0, "hello");
+		uploadChunk(guest, recordingId, 0, 1, "world!");
+		endTour();
+		String ticket = ticket(third, recordingId);
+
+		// 같은 티켓을 여러 번 쓴다(video 요소는 재생·탐색 때 Range 요청을 여러 번 보낸다).
+		rangeOf(recordingId, ticket, "bytes=3-7")
+			.andExpect(status().isPartialContent())
+			.andExpect(header().string("Content-Range", "bytes 3-7/11"))
+			.andExpect(header().string("Content-Length", "5"))
+			.andExpect(content().string("lowor"));
+		rangeOf(recordingId, ticket, "bytes=6-")
+			.andExpect(header().string("Content-Range", "bytes 6-10/11"))
+			.andExpect(content().string("orld!"));
+		rangeOf(recordingId, ticket, "bytes=-4")
+			.andExpect(header().string("Content-Range", "bytes 7-10/11"))
+			.andExpect(content().string("rld!"));
+		rangeOf(recordingId, ticket, "bytes=0-100")
+			.andExpect(header().string("Content-Range", "bytes 0-10/11"))
+			.andExpect(content().string("helloworld!"));
+		rangeOf(recordingId, ticket, "bytes=4-4").andExpect(content().string("o"));
+
+		for (String invalid : new String[] {"bytes=11-", "bytes=0-1,3-4", "bytes=abc", "items=0-1", "bytes=5-2"}) {
+			rangeOf(recordingId, ticket, invalid)
+				.andExpect(status().isRequestedRangeNotSatisfiable())
+				.andExpect(jsonPath("$.code").value(ErrorCode.RECORDING_RANGE_NOT_SATISFIABLE.name()));
+		}
+	}
+
+	@Test
+	@DisplayName("TOUR-08 재생 티켓은 그 녹화에만 30분 동안 쓰고, 끝나지 않은 녹화에는 주지 않으며, 그룹을 나가면 막힌다")
+	void tickets() throws Exception {
+		mockMvc.perform(bearer(post(ticketPath(recordingId)), guest))
+			.andExpect(status().isNotFound())
+			.andExpect(jsonPath("$.code").value(ErrorCode.RECORDING_NOT_FOUND.name()));
+		Long first = recordedClip();
+		startTour(guest);
+		Long second = recordedClip();
+		String ticket = ticket(third, first);
+
+		mockMvc.perform(get(videoPath(first, 0)).param("ticket", ticket)).andExpect(content().string("clip"));
+		for (RequestBuilder request : new RequestBuilder[] {
+			get(videoPath(second, 0)).param("ticket", ticket),
+			get(videoPath(first, 0)),
+			get(videoPath(first, 0)).param("ticket", "wrong"),
+			bearer(get(videoPath(first, 0)), third)}) {
+			mockMvc.perform(request)
+				.andExpect(status().isUnauthorized())
+				.andExpect(jsonPath("$.code").value(ErrorCode.RECORDING_TICKET_INVALID.name()));
+		}
+
+		Long thirdId = userIdOf("third@zipfit.com");
+		String expired = ticketService.issue(first, thirdId, Instant.now().minus(Duration.ofMinutes(30))).ticket();
+		String almost = ticketService.issue(first, thirdId, Instant.now().minus(Duration.ofMinutes(29))).ticket();
+		mockMvc.perform(get(videoPath(first, 0)).param("ticket", expired)).andExpect(status().isUnauthorized());
+		mockMvc.perform(get(videoPath(first, 0)).param("ticket", almost)).andExpect(status().isOk());
+
+		mockMvc.perform(bearer(delete("/api/workspaces/%d/members/me".formatted(workspaceId)), third))
+			.andExpect(status().isNoContent());
+		mockMvc.perform(get(videoPath(first, 0)).param("ticket", ticket)).andExpect(status().isForbidden());
 	}
 
 	@Test
@@ -329,6 +400,32 @@ class RecordingIntegrationTest extends ScenarioTestSupport {
 
 	private static String videoPath(Long id, int segmentNo) {
 		return "/api/recordings/%d/segments/%d/video".formatted(id, segmentNo);
+	}
+
+	private static String ticketPath(Long id) {
+		return "/api/recordings/%d/tickets".formatted(id);
+	}
+
+	private String ticket(String token, Long id) throws Exception {
+		String body = mockMvc.perform(bearer(post(ticketPath(id)), token))
+			.andExpect(status().isCreated())
+			.andExpect(jsonPath("$.expiresAt").exists())
+			.andReturn().getResponse().getContentAsString();
+		return JsonPath.read(body, "$.ticket");
+	}
+
+	/** 재생 티켓을 받아 로그인 토큰 없이 구간 영상을 요청한다(video 요소처럼). 티켓을 못 받으면 그 응답을 돌려준다. */
+	private ResultActions video(String token, Long id, int segmentNo) throws Exception {
+		ResultActions issued = mockMvc.perform(bearer(post(ticketPath(id)), token));
+		if (issued.andReturn().getResponse().getStatus() != 201) {
+			return issued;
+		}
+		String ticket = JsonPath.read(issued.andReturn().getResponse().getContentAsString(), "$.ticket");
+		return mockMvc.perform(get(videoPath(id, segmentNo)).param("ticket", ticket));
+	}
+
+	private ResultActions rangeOf(Long id, String ticket, String range) throws Exception {
+		return mockMvc.perform(get(videoPath(id, 0)).param("ticket", ticket).header("Range", range));
 	}
 
 	private ResultActions join(String token) throws Exception {

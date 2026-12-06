@@ -6,6 +6,7 @@ import com.mockdata.zipfit.common.exception.BusinessException;
 import com.mockdata.zipfit.common.exception.ErrorCode;
 import com.mockdata.zipfit.tour.dto.RecordingRequests.ChunkResult;
 import com.mockdata.zipfit.tour.dto.RecordingRequests.SegmentResult;
+import com.mockdata.zipfit.tour.dto.RecordingRequests.TicketResult;
 import com.mockdata.zipfit.tour.dto.RecordingResponse;
 import com.mockdata.zipfit.tour.dto.TourResponse;
 import com.mockdata.zipfit.tour.entity.RecordingChunk;
@@ -69,6 +70,7 @@ public class RecordingService {
 	private final TourSessionRepository tourRepository;
 	private final WorkspaceAccess workspaceAccess;
 	private final RecordingVault vault;
+	private final RecordingTicketService ticketService;
 	private final ApplicationEventPublisher eventPublisher;
 	private final Duration retention;
 	private final Duration uploadGrace;
@@ -84,6 +86,7 @@ public class RecordingService {
 		TourSessionRepository tourRepository,
 		WorkspaceAccess workspaceAccess,
 		RecordingVault vault,
+		RecordingTicketService ticketService,
 		ApplicationEventPublisher eventPublisher,
 		@Value("${recording.retention:30d}") Duration retention,
 		@Value("${recording.upload-grace:2m}") Duration uploadGrace,
@@ -98,6 +101,7 @@ public class RecordingService {
 		this.tourRepository = tourRepository;
 		this.workspaceAccess = workspaceAccess;
 		this.vault = vault;
+		this.ticketService = ticketService;
 		this.eventPublisher = eventPublisher;
 		this.retention = retention;
 		this.uploadGrace = uploadGrace;
@@ -209,16 +213,22 @@ public class RecordingService {
 			.toList();
 	}
 
+	/** TOUR-08 끝난 녹화를 볼 재생 티켓을 그룹 멤버에게 준다. 녹화 1건의 모든 구간에 쓴다. */
+	@Transactional(readOnly = true)
+	public TicketResult issueTicket(Long recordingId, Long userId) {
+		requirePlayable(recordingId, userId);
+		return ticketService.issue(recordingId, userId, Instant.now());
+	}
+
 	/**
-	 * TOUR-08 구간 영상을 연다. 끝난 녹화를 그룹 멤버에게만 보여 준다. 조각 내용은 읽지 않고 크기만 모은다.
+	 * TOUR-08 구간 영상을 연다. 티켓을 받은 회원이 지금도 그룹 멤버인지 다시 확인한다. 조각 내용은 읽지 않고 크기만 모은다.
 	 * 구간 행이 없는 녹화는 DB 저장 전에 디스크에 저장한 옛 녹화라 0번 구간 하나로 본다.
 	 */
 	@Transactional(readOnly = true)
-	public SegmentVideo openSegmentVideo(Long recordingId, int segmentNo, Long userId) {
-		TourRecording recording = recordingRepository.findById(recordingId)
-			.filter(TourRecording::isPlayable)
-			.orElseThrow(() -> new BusinessException(ErrorCode.RECORDING_NOT_FOUND));
-		workspaceAccess.requireMember(recording.getWorkspaceId(), userId);
+	public SegmentVideo openSegmentVideo(Long recordingId, int segmentNo, String ticket) {
+		Long userId = ticketService.userOf(ticket, recordingId, Instant.now())
+			.orElseThrow(() -> new BusinessException(ErrorCode.RECORDING_TICKET_INVALID));
+		TourRecording recording = requirePlayable(recordingId, userId);
 		Optional<RecordingSegment> segment = segmentRepository.findByRecordingIdAndSegmentNo(recordingId, segmentNo);
 		if (segment.isEmpty()) {
 			if (segmentNo != 0 || segmentRepository.findFirstByRecordingIdOrderBySegmentNoDesc(recordingId).isPresent()) {
@@ -236,6 +246,14 @@ public class RecordingService {
 		}
 		return new SegmentVideo(recordingId, recording.getStorageKey(), segmentNo, baseType(segment.get().getMimeType()),
 			sizes, false);
+	}
+
+	private TourRecording requirePlayable(Long recordingId, Long userId) {
+		TourRecording recording = recordingRepository.findById(recordingId)
+			.filter(TourRecording::isPlayable)
+			.orElseThrow(() -> new BusinessException(ErrorCode.RECORDING_NOT_FOUND));
+		workspaceAccess.requireMember(recording.getWorkspaceId(), userId);
+		return recording;
 	}
 
 	private SegmentVideo openLegacyVideo(TourRecording recording) {
