@@ -11,17 +11,14 @@ import com.mockdata.zipfit.tour.dto.TourResponse;
 import com.mockdata.zipfit.tour.entity.RecordingChunk;
 import com.mockdata.zipfit.tour.entity.RecordingConsent;
 import com.mockdata.zipfit.tour.entity.RecordingSegment;
-import com.mockdata.zipfit.tour.entity.TourEnums.ConnectionState;
 import com.mockdata.zipfit.tour.entity.RecordingEnums.RecordingEndReason;
 import com.mockdata.zipfit.tour.entity.RecordingEnums.RecordingStatus;
-import com.mockdata.zipfit.tour.entity.TourParticipant;
 import com.mockdata.zipfit.tour.entity.TourRecording;
 import com.mockdata.zipfit.tour.entity.TourSession;
 import com.mockdata.zipfit.tour.repository.RecordingChunkRepository;
 import com.mockdata.zipfit.tour.repository.RecordingChunkRepository.ChunkSize;
 import com.mockdata.zipfit.tour.repository.RecordingConsentRepository;
 import com.mockdata.zipfit.tour.repository.RecordingSegmentRepository;
-import com.mockdata.zipfit.tour.repository.TourParticipantRepository;
 import com.mockdata.zipfit.tour.repository.TourRecordingRepository;
 import com.mockdata.zipfit.tour.repository.TourSessionRepository;
 import com.mockdata.zipfit.workspace.entity.WorkspaceMember;
@@ -34,13 +31,11 @@ import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
-import java.util.Set;
 import java.util.stream.Collectors;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.context.event.EventListener;
-import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionSynchronization;
@@ -50,10 +45,9 @@ import org.springframework.util.unit.DataSize;
 /**
  * TOUR-07~09 투어 녹화.
  * <ol>
- *   <li>방문자가 녹화를 요청하면 지금 연결된 참여자 모두에게 동의를 묻는다(방문자는 요청으로 동의).</li>
- *   <li>모두 동의하면 RECORDING이 되고, 방문자 기기가 자기 카메라·마이크를 녹화해 조각으로 올린다.
- *       한 명이라도 거절하거나 제한 시간 안에 모두 답하지 않으면 녹화하지 않는다.</li>
- *   <li>녹화 중에 들어오거나 다시 들어오는 사람은 참여할 때 동의해야 한다. 참여자는 언제든 녹화를 멈출 수 있다.</li>
+ *   <li>투어를 시작하면 녹화를 만든다(RECORDING). 시작한 사람은 시작 버튼의 안내로 동의한다.
+ *       녹화는 투어가 끝날 때까지 이어지고 중간에 멈추거나 동의를 철회하지 않는다.</li>
+ *   <li>녹화 중에 들어오거나 다시 들어오는 사람은 참여할 때 동의해야 한다(참여=동의).</li>
  *   <li>방문자 화면이 녹화를 시작할 때 구간을 열고, 구간마다 조각을 0번부터 올린다. 화면을 새로 열면 다음 구간을 연다.</li>
  *   <li>조각은 암호화해 DB에 저장하고({@link RecordingVault}, recording_chunk) 그룹 멤버만 구간 단위로 본다.
  *       보관 기간(기본 30일)이 지나면 지운다.</li>
@@ -65,20 +59,18 @@ import org.springframework.util.unit.DataSize;
 public class RecordingService {
 
 	public static final String PURPOSE = "그룹 멤버가 집보기를 다시 보며 후보지를 비교하기 위해";
-	/** 동의 팝업 문구 버전. 목적·보관 기간 안내를 바꾸면 올린다. */
-	public static final String NOTICE_VERSION = "2026-11-30";
+	/** 동의 팝업 문구 버전. 목적·보관 기간 안내를 바꾸면 올린다. 2026-12-06: 자동 녹화, 중간 중지 없음 */
+	public static final String NOTICE_VERSION = "2026-12-06";
 
 	private final TourRecordingRepository recordingRepository;
 	private final RecordingSegmentRepository segmentRepository;
 	private final RecordingChunkRepository chunkRepository;
 	private final RecordingConsentRepository consentRepository;
 	private final TourSessionRepository tourRepository;
-	private final TourParticipantRepository participantRepository;
 	private final WorkspaceAccess workspaceAccess;
 	private final RecordingVault vault;
 	private final ApplicationEventPublisher eventPublisher;
 	private final Duration retention;
-	private final Duration consentTimeout;
 	private final Duration uploadGrace;
 	private final long maxBytes;
 	private final int maxChunkBytes;
@@ -89,12 +81,10 @@ public class RecordingService {
 		RecordingChunkRepository chunkRepository,
 		RecordingConsentRepository consentRepository,
 		TourSessionRepository tourRepository,
-		TourParticipantRepository participantRepository,
 		WorkspaceAccess workspaceAccess,
 		RecordingVault vault,
 		ApplicationEventPublisher eventPublisher,
 		@Value("${recording.retention:30d}") Duration retention,
-		@Value("${recording.consent-timeout:60s}") Duration consentTimeout,
 		@Value("${recording.upload-grace:2m}") Duration uploadGrace,
 		@Value("${recording.max-size:500MB}") DataSize maxSize,
 		@Value("${recording.max-chunk-size:10MB}") DataSize maxChunkSize
@@ -104,84 +94,26 @@ public class RecordingService {
 		this.chunkRepository = chunkRepository;
 		this.consentRepository = consentRepository;
 		this.tourRepository = tourRepository;
-		this.participantRepository = participantRepository;
 		this.workspaceAccess = workspaceAccess;
 		this.vault = vault;
 		this.eventPublisher = eventPublisher;
 		this.retention = retention;
-		this.consentTimeout = consentTimeout;
 		this.uploadGrace = uploadGrace;
 		this.maxBytes = maxSize.toBytes();
 		this.maxChunkBytes = (int) maxChunkSize.toBytes();
 	}
 
-	/** TOUR-07 방문자가 녹화를 요청한다. 혼자 있으면 바로 녹화를 시작한다. */
+	/**
+	 * TOUR-07 투어를 시작하면 녹화를 만들고 시작한 사람의 동의를 남긴다. 투어 행을 저장한 같은 transaction에서 부른다.
+	 * 녹화 형식은 화면이 첫 구간을 열 때 받는다.
+	 */
 	@Transactional
-	public RecordingResponse request(Long tourId, Long userId, String mimeType) {
-		TourSession tour = lockInProgressTour(tourId, userId);
-		if (!tour.isVisitor(userId)) {
-			throw new BusinessException(ErrorCode.ONLY_VISITOR_ALLOWED);
-		}
-		if (recordingRepository.findByActiveTourId(tourId).isPresent()) {
-			throw new BusinessException(ErrorCode.RECORDING_ALREADY_ACTIVE);
-		}
+	public void startForTour(TourSession tour, Long userId, String nickname) {
 		Instant now = Instant.now();
-		TourRecording recording;
-		try {
-			recording = recordingRepository.saveAndFlush(
-				new TourRecording(tour, userId, tour.getVisitorNickname(), mimeType, retention, now));
-		} catch (DataIntegrityViolationException e) {
-			throw new BusinessException(ErrorCode.RECORDING_ALREADY_ACTIVE);
-		}
-		for (TourParticipant participant : connectedParticipants(tourId)) {
-			RecordingConsent consent = new RecordingConsent(recording.getId(), participant.getUserId(),
-				participant.getNickname(), NOTICE_VERSION, now);
-			if (tour.isVisitor(participant.getUserId())) {
-				consent.respond(true, now);
-			}
-			consentRepository.save(consent);
-		}
-		consentRepository.flush();
-		startIfEveryoneAgreed(recording, now);
-		return publish(recording);
-	}
-
-	/** TOUR-07 참여자가 동의하거나 거절한다. 녹화 중에 거절하면 동의 철회로 보고 녹화를 멈춘다. */
-	@Transactional
-	public RecordingResponse respond(Long recordingId, Long userId, boolean agreed) {
-		Long tourId = recordingRepository.findTourIdById(recordingId)
-			.orElseThrow(() -> new BusinessException(ErrorCode.RECORDING_NOT_FOUND));
-		lockInProgressTour(tourId, userId);
-		TourParticipant participant = requireActiveParticipant(tourId, userId);
-		TourRecording recording = lockActive(recordingId);
-		Instant now = Instant.now();
-		RecordingConsent consent = consentRepository.findByRecordingIdAndUserId(recordingId, userId)
-			.orElseGet(() -> consentRepository.save(new RecordingConsent(recordingId, userId, participant.getNickname(),
-				NOTICE_VERSION, now)));
-		if (agreed && consent.isAgreed()) {
-			return toResponse(recording);
-		}
-		consent.respond(agreed, now);
-		consentRepository.flush();
-		if (!agreed) {
-			finish(recording, recording.getStatus() == RecordingStatus.RECORDING
-				? RecordingEndReason.CONSENT_WITHDRAWN : RecordingEndReason.REFUSED, now);
-		} else {
-			startIfEveryoneAgreed(recording, now);
-		}
-		return publish(recording);
-	}
-
-	/** TOUR-07 참여자 누구나 녹화를 멈춘다(동의를 받는 중이면 취소). */
-	@Transactional
-	public RecordingResponse stop(Long recordingId, Long userId) {
-		Long tourId = recordingRepository.findTourIdById(recordingId)
-			.orElseThrow(() -> new BusinessException(ErrorCode.RECORDING_NOT_FOUND));
-		lockInProgressTour(tourId, userId);
-		requireActiveParticipant(tourId, userId);
-		TourRecording recording = lockActive(recordingId);
-		finish(recording, RecordingEndReason.STOPPED, Instant.now());
-		return publish(recording);
+		TourRecording recording = recordingRepository.save(new TourRecording(tour, userId, nickname, retention, now));
+		RecordingConsent consent = new RecordingConsent(recording.getId(), userId, nickname, NOTICE_VERSION, now);
+		consent.respond(true, now);
+		consentRepository.save(consent);
 	}
 
 	/**
@@ -364,22 +296,6 @@ public class RecordingService {
 		return expired.size();
 	}
 
-	/** TOUR-07 제한 시간 안에 모두 동의하지 않은 요청을 취소한다. */
-	@Transactional
-	public void cancelUnansweredRequests(Instant now) {
-		for (TourRecording pending : recordingRepository.findAllByStatus(RecordingStatus.PENDING_CONSENT)) {
-			if (pending.getRequestedAt().plus(consentTimeout).isAfter(now)) {
-				continue;
-			}
-			recordingRepository.findForUpdate(pending.getId())
-				.filter(r -> r.getStatus() == RecordingStatus.PENDING_CONSENT)
-				.ifPresent(r -> {
-					finish(r, RecordingEndReason.CONSENT_TIMEOUT, now);
-					publish(r);
-				});
-		}
-	}
-
 	/** TOUR-03 투어 상태에 붙이는 진행 중인 녹화 */
 	@Transactional(readOnly = true)
 	public Optional<RecordingResponse> findActive(Long tourId) {
@@ -387,7 +303,7 @@ public class RecordingService {
 	}
 
 	/**
-	 * TOUR-02 녹화 중(동의를 받는 중 포함)인 투어에 들어오려면 동의해야 한다. 투어 행을 잠근 상태에서 부른다.
+	 * TOUR-02 녹화 중인 투어에 들어오려면 동의해야 한다. 투어 행을 잠근 상태에서 부른다.
 	 * 이미 동의한 사람(새로고침 등)은 다시 묻지 않는다.
 	 */
 	@Transactional
@@ -411,43 +327,16 @@ public class RecordingService {
 		publish(recording);
 	}
 
-	/**
-	 * TOUR-05 방문자가 화면을 새로 열어 다시 들어오면 이전 녹화는 이어 붙일 수 없어 끝낸다.
-	 * (끊겼다가 같은 화면에서 다시 연결된 경우에는 이 API를 부르지 않아 녹화가 이어진다.)
-	 */
-	@Transactional
-	public void finishOnVisitorRejoin(Long tourId) {
-		recordingRepository.findActiveForUpdate(tourId).ifPresent(r -> {
-			finish(r, RecordingEndReason.VISITOR_RECONNECTED, Instant.now());
-			publish(r);
-		});
-	}
-
-	/** 투어가 끝나면 녹화도 끝내고, 동의를 받는 중에 누가 나가면 남은 사람만으로 다시 확인한다. */
+	/** 투어가 끝나면 녹화도 끝낸다. */
 	@EventListener
 	@Transactional
 	public void onTourEvent(TourEvent event) {
-		switch (event.type()) {
-			case TourEvent.TOUR_ENDED -> recordingRepository.findActiveForUpdate(event.tourId()).ifPresent(r -> {
+		if (TourEvent.TOUR_ENDED.equals(event.type())) {
+			recordingRepository.findActiveForUpdate(event.tourId()).ifPresent(r -> {
 				finish(r, RecordingEndReason.TOUR_ENDED, Instant.now());
 				publish(r);
 			});
-			case TourEvent.PARTICIPANT_REMOVED -> recheckPending(event.tourId());
-			default -> {
-			}
 		}
-	}
-
-	/** 동의를 기다리던 사람이 나가거나 연결이 끊기면 남은 사람만으로 다시 확인한다. 투어 행을 잠근 상태에서 부른다. */
-	@Transactional
-	public void recheckPending(Long tourId) {
-		recordingRepository.findActiveForUpdate(tourId)
-			.filter(r -> r.getStatus() == RecordingStatus.PENDING_CONSENT)
-			.ifPresent(r -> {
-				if (startIfEveryoneAgreed(r, Instant.now())) {
-					publish(r);
-				}
-			});
 	}
 
 	/** WS-04 Workspace의 녹화를 조각까지 지운다. */
@@ -462,23 +351,6 @@ public class RecordingService {
 	@Transactional
 	public void onUserWithdrawing(UserWithdrawingEvent event) {
 		deleteAll(recordingRepository.findAllByRecorderUserId(event.userId()));
-	}
-
-	/** 지금 참여 중인 사람이 모두 동의했으면 녹화를 시작한다. 시작했으면 true. */
-	private boolean startIfEveryoneAgreed(TourRecording recording, Instant now) {
-		if (recording.getStatus() != RecordingStatus.PENDING_CONSENT) {
-			return false;
-		}
-		Set<Long> agreed = consentRepository.findAllByRecordingIdOrderByIdAsc(recording.getId()).stream()
-			.filter(RecordingConsent::isAgreed)
-			.map(RecordingConsent::getUserId)
-			.collect(Collectors.toSet());
-		boolean everyone = connectedParticipants(recording.getTourId()).stream()
-			.allMatch(p -> agreed.contains(p.getUserId()));
-		if (everyone) {
-			recording.start(now);
-		}
-		return everyone;
 	}
 
 	/** 녹화를 끝내고 열려 있는 구간을 닫는다. 닫힌 구간도 잠깐은 늦게 온 조각을 받는다. */
@@ -522,29 +394,6 @@ public class RecordingService {
 			throw new BusinessException(ErrorCode.TOUR_NOT_IN_PROGRESS);
 		}
 		return tour;
-	}
-
-	private TourParticipant requireActiveParticipant(Long tourId, Long userId) {
-		return participantRepository.findByTourIdAndUserId(tourId, userId)
-			.filter(TourParticipant::isActive)
-			.orElseThrow(() -> new BusinessException(ErrorCode.NOT_TOUR_PARTICIPANT));
-	}
-
-	private TourRecording lockActive(Long recordingId) {
-		return recordingRepository.findForUpdate(recordingId)
-			.filter(TourRecording::isActive)
-			.orElseThrow(() -> new BusinessException(ErrorCode.RECORDING_NOT_ACTIVE));
-	}
-
-	/**
-	 * 동의를 받아야 하는 사람: 참여 중이고 연결이 끊기지 않은 사람.
-	 * 연결이 끊긴 채 남아 있는 참여자 때문에 녹화가 막히지 않게 하고, 그 사람은 돌아올 때(TOUR-02 참여) 동의한다.
-	 */
-	private List<TourParticipant> connectedParticipants(Long tourId) {
-		return participantRepository.findAllByTourIdOrderByIdAsc(tourId).stream()
-			.filter(TourParticipant::isActive)
-			.filter(p -> p.getConnectionState() != ConnectionState.DISCONNECTED)
-			.toList();
 	}
 
 	private RecordingResponse publish(TourRecording recording) {

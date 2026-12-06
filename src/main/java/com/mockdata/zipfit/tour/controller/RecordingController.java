@@ -26,33 +26,15 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
-/** TOUR-07~09 투어 녹화. 상태 변화는 시그널링 방에 RECORDING_UPDATED로도 알린다. */
+/**
+ * TOUR-07~09 투어 녹화. 녹화는 투어를 시작할 때 서버가 만들고 투어가 끝날 때 끝난다(요청·동의 응답·중지 API 없음).
+ * 상태 변화는 시그널링 방에 RECORDING_UPDATED로도 알린다.
+ */
 @RestController
 @RequiredArgsConstructor
 public class RecordingController {
 
 	private final RecordingService recordingService;
-
-	/** TOUR-07 녹화 요청 (방문자). 참여자 모두에게 동의를 묻는다. */
-	@PostMapping("/api/tours/{tourId}/recordings")
-	@ResponseStatus(HttpStatus.CREATED)
-	public RecordingResponse request(@CurrentUser Long userId, @PathVariable Long tourId,
-		@Valid @RequestBody RecordingRequests.Start request) {
-		return recordingService.request(tourId, userId, request.mimeType());
-	}
-
-	/** TOUR-07 녹화 동의·거절 (참여자). 녹화 중에 거절하면 녹화가 멈춘다. */
-	@PostMapping("/api/recordings/{recordingId}/consents")
-	public RecordingResponse respond(@CurrentUser Long userId, @PathVariable Long recordingId,
-		@Valid @RequestBody RecordingRequests.Consent request) {
-		return recordingService.respond(recordingId, userId, request.agreed());
-	}
-
-	/** TOUR-07 녹화 멈춤 (참여자 누구나) */
-	@PostMapping("/api/recordings/{recordingId}/stop")
-	public RecordingResponse stop(@CurrentUser Long userId, @PathVariable Long recordingId) {
-		return recordingService.stop(recordingId, userId);
-	}
 
 	/** TOUR-07 녹화 구간 열기 (방문자 화면이 녹화를 시작할 때). 열려 있던 구간은 닫힌다. */
 	@PostMapping("/api/recordings/{recordingId}/segments")

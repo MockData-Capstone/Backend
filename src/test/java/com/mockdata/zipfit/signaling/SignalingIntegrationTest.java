@@ -52,7 +52,8 @@ class SignalingIntegrationTest extends ScenarioTestSupport {
 		String tour = mockMvc.perform(bearer(post("/api/workspaces/%d/tours".formatted(workspaceId)), guest))
 			.andReturn().getResponse().getContentAsString();
 		tourId = ((Number) JsonPath.read(tour, "$.tour.tourId")).longValue();
-		mockMvc.perform(bearer(post("/api/tours/%d/participants".formatted(tourId)), host));
+		// 투어를 시작하면 녹화가 시작되므로 녹화에 동의하고 들어온다 (TOUR-07).
+		mockMvc.perform(bearer(post("/api/tours/%d/participants?recordingConsent=true".formatted(tourId)), host));
 	}
 
 	@Test

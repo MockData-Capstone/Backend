@@ -100,6 +100,7 @@ public class TourService {
 		}
 		participantRepository.save(new TourParticipant(tour, userId, member.getUser().getNickname(), TourRole.VISITOR,
 			Instant.now()));
+		recordingService.startForTour(tour, userId, member.getUser().getNickname());
 		TourResponse response = toResponse(tour);
 		eventPublisher.publishEvent(new WorkspaceEvent(workspaceId, TOUR_STARTED, response));
 		return joinResponse(response, userId);
@@ -226,9 +227,6 @@ public class TourService {
 		tourRepository.findForUpdate(tourId).filter(TourSession::isInProgress).ifPresent(tour ->
 			participantRepository.findByTourIdAndUserId(tourId, userId).filter(TourParticipant::isActive).ifPresent(p -> {
 				p.changeState(state);
-				if (state == ConnectionState.DISCONNECTED) {
-					recordingService.recheckPending(tourId);
-				}
 				if (tour.isVisitor(userId)) {
 					if (state == ConnectionState.DISCONNECTED) {
 						tour.visitorDisconnected(Instant.now());
@@ -291,8 +289,8 @@ public class TourService {
 		tourRepository.deleteAllByWorkspaceId(event.workspaceId());
 	}
 
+	/** 화면을 새로 열어 다시 들어와도 녹화는 이어진다. 새 화면이 다음 녹화 구간을 연다 (TOUR-07). */
 	private TourJoinResponse rejoinVisitor(TourSession tour, Long userId) {
-		recordingService.finishOnVisitorRejoin(tour.getId());
 		participantRepository.findByTourIdAndUserId(tour.getId(), userId).ifPresent(p -> p.rejoin(Instant.now()));
 		tour.visitorReturned();
 		participantRepository.flush();
