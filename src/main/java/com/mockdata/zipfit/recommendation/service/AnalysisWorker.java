@@ -127,10 +127,22 @@ public class AnalysisWorker {
 		return lines.stream()
 			.map(line -> new AiRecommendationRequest.Message(
 				speakers.computeIfAbsent(line.senderId(), id -> "멤버" + (speakers.size() + 1)),
-				line.content(),
+				contentOf(line),
 				line.sentAt()
 			))
 			.toList();
+	}
+
+	/**
+	 * 집보기 화면에서 보낸 메시지는 앞에 "[집보기 · 후보지 이름] "을 붙인다. 후보지 없이 시작한 집보기면 "[집보기] "다.
+	 * AI는 이 표시로 그 집을 보며 한 말인지 안다(AI 프롬프트 규칙). AI 요청 형식은 그대로다.
+	 */
+	static String contentOf(ConversationLine line) {
+		if (line.tour() == null) {
+			return line.content();
+		}
+		String candidate = line.tour().candidate() == null ? null : line.tour().candidate().name();
+		return (candidate == null ? "[집보기] " : "[집보기 · " + candidate + "] ") + line.content();
 	}
 
 	private static String truncate(String value, int maxLength) {

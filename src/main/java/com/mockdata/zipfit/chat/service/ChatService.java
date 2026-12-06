@@ -130,14 +130,19 @@ public class ChatService {
 		return messageRepository.existsByWorkspaceId(workspaceId);
 	}
 
-	/** AI 분석(REC-01)의 입력. 최근 limit개를 오래된 것부터 돌려준다. 탈퇴한 회원의 메시지는 뺀다. */
+	/**
+	 * AI 분석(REC-01)의 입력. 최근 limit개를 오래된 것부터 돌려준다. 탈퇴한 회원의 메시지는 뺀다.
+	 * 집보기 대화도 포함하고 어느 집보기에서 보냈는지 붙인다 (집보기 중에 바뀐 마음도 조건이 된다).
+	 */
 	@Transactional(readOnly = true)
 	public List<ConversationLine> getConversation(Long workspaceId, int limit) {
-		List<ConversationLine> lines = new ArrayList<>(
-			messageRepository.findByWorkspaceIdAndDeletedFalseOrderByIdDesc(workspaceId, PageRequest.ofSize(limit)).stream()
-				.map(m -> new ConversationLine(m.getSender().getId(), m.getContent(), m.getCreatedAt()))
-				.toList()
-		);
+		List<ChatMessage> rows =
+			messageRepository.findByWorkspaceIdAndDeletedFalseOrderByIdDesc(workspaceId, PageRequest.ofSize(limit));
+		Map<Long, TourTag> tags = tourTags(rows);
+		List<ConversationLine> lines = new ArrayList<>(rows.stream()
+			.map(m -> new ConversationLine(m.getSender().getId(), m.getContent(), m.getCreatedAt(),
+				m.getTourId() == null ? null : tags.get(m.getTourId())))
+			.toList());
 		Collections.reverse(lines);
 		return lines;
 	}
@@ -210,6 +215,7 @@ public class ChatService {
 	public record SendResult(ChatMessageResponse message, boolean created) {
 	}
 
-	public record ConversationLine(Long senderId, String content, Instant sentAt) {
+	/** @param tour 집보기 화면에서 보낸 메시지면 그 집보기, 아니면 null */
+	public record ConversationLine(Long senderId, String content, Instant sentAt, TourTag tour) {
 	}
 }

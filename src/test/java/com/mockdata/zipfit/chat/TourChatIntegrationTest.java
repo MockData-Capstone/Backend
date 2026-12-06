@@ -2,6 +2,8 @@ package com.mockdata.zipfit.chat;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.timeout;
+import static org.mockito.Mockito.verify;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -9,21 +11,26 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.jayway.jsonpath.JsonPath;
+import com.mockdata.zipfit.ai.AiClient;
+import com.mockdata.zipfit.ai.dto.AiRecommendationRequest;
 import com.mockdata.zipfit.chat.repository.ChatMessageRepository;
 import com.mockdata.zipfit.chat.service.ChatService;
 import com.mockdata.zipfit.common.exception.BusinessException;
 import com.mockdata.zipfit.common.exception.ErrorCode;
 import com.mockdata.zipfit.support.ScenarioTestSupport;
 import com.mockdata.zipfit.support.TestSocket;
+import java.util.List;
 import com.mockdata.zipfit.tour.entity.TourEnums.ConnectionState;
 import com.mockdata.zipfit.tour.service.TourService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 
 /** 집보기 대화: 집보기 화면에서 보낸 메시지를 그룹 대화에 투어 ID와 함께 저장한다 (CHAT-01·02) */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
@@ -37,6 +44,8 @@ class TourChatIntegrationTest extends ScenarioTestSupport {
 	JdbcTemplate jdbcTemplate;
 	@Autowired
 	TourService tourService;
+	@MockitoSpyBean
+	AiClient aiClient;
 
 	Scenario scenario;
 	String third;
@@ -141,6 +150,27 @@ class TourChatIntegrationTest extends ScenarioTestSupport {
 		assertThat(JsonPath.<String>read(thirdSocket.nextOfType("CHAT_MESSAGE"), "$.data.clientMessageId")).isEqualTo("g-1");
 		assertThat(messageRepository.count()).isEqualTo(2);
 		thirdSocket.close();
+	}
+
+	@Test
+	@DisplayName("B7 AI 분석에 집보기 대화도 넣고, 앞에 [집보기 · 후보지 이름]을 붙인다 (후보지 없이 시작했으면 [집보기])")
+	void analysisIncludesTourMessages() throws Exception {
+		String candidateName = jdbcTemplate.queryForObject("select name from candidate where id = ?", String.class, candidateId);
+		chatService.send(scenario.workspaceId(), guestId, "t-1", "여기 월세 55래", tourId);
+		chatService.send(scenario.workspaceId(), thirdId, "g-1", "좋아 보인다");
+		mockMvc.perform(bearer(delete("/api/tours/" + tourId), scenario.host())).andExpect(status().isNoContent());
+		Long noCandidateTour = startTour(scenario.guest(), scenario.workspaceId(), null);
+		chatService.send(scenario.workspaceId(), guestId, "t-2", "역에서 걸어서 7분", noCandidateTour);
+
+		String path = "/api/workspaces/%d/recommendations".formatted(scenario.workspaceId());
+		mockMvc.perform(bearer(post(path), scenario.host())).andExpect(status().isAccepted());
+		ArgumentCaptor<AiRecommendationRequest> request = ArgumentCaptor.forClass(AiRecommendationRequest.class);
+		verify(aiClient, timeout(5000).times(2)).recommend(request.capture());
+
+		List<String> contents = request.getValue().messages().stream().map(AiRecommendationRequest.Message::content).toList();
+		assertThat(contents).endsWith("[집보기 · " + candidateName + "] 여기 월세 55래", "좋아 보인다", "[집보기] 역에서 걸어서 7분");
+		assertThat(request.getValue().messages().stream().map(AiRecommendationRequest.Message::speaker).toList())
+			.doesNotContain("손님", "셋째");
 	}
 
 	private void assertSendFails(Long userId, Long tour, ErrorCode expected) {
