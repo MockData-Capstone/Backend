@@ -64,8 +64,11 @@ public class TourRecording {
 	@Column(nullable = false)
 	private int retentionDays;
 
-	/** 방문자 브라우저가 녹화하는 형식 (video/webm 또는 video/mp4) */
-	@Column(nullable = false, length = 100)
+	/**
+	 * 첫 구간의 녹화 형식 (video/webm 또는 video/mp4). 녹화는 투어 시작 때 만들고 형식은 화면이 첫 구간을 열 때 오므로
+	 * 그 전에는 null이다. 구간마다 형식은 recording_segment에 있다.
+	 */
+	@Column(length = 100)
 	private String mimeType;
 
 	/** 암호화한 조각을 담는 폴더 이름. 서버가 만든 UUID만 쓴다. */
