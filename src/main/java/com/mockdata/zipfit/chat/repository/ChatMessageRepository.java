@@ -33,6 +33,9 @@ public interface ChatMessageRepository extends JpaRepository<ChatMessage, Long> 
 
 	boolean existsByWorkspaceId(Long workspaceId);
 
+	/** 집보기 대화 수 (탈퇴한 회원의 메시지 제외) */
+	long countByTourIdAndDeletedFalse(Long tourId);
+
 	@Modifying(flushAutomatically = true)
 	@Query("delete from ChatMessage m where m.workspace.id = :workspaceId")
 	int deleteAllByWorkspaceId(Long workspaceId);

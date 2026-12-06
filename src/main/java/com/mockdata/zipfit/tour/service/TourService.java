@@ -28,7 +28,9 @@ import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.stream.Collectors;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.context.event.EventListener;
@@ -278,6 +280,25 @@ public class TourService {
 		return participantRepository.findByTourIdAndUserId(tourId, userId)
 			.filter(TourParticipant::isActive)
 			.orElseThrow(() -> new BusinessException(ErrorCode.NOT_TOUR_PARTICIPANT));
+	}
+
+	/**
+	 * 집보기 대화 알림(NOTI-01)에 쓸 참여자 회원 ID.
+	 *
+	 * @param activeOnly true면 지금 참여 중인 사람, false면 한 번이라도 참여한 사람
+	 */
+	@Transactional(readOnly = true)
+	public Set<Long> participantUserIds(Long tourId, boolean activeOnly) {
+		return participantRepository.findAllByTourIdOrderByIdAsc(tourId).stream()
+			.filter(p -> !activeOnly || p.isActive())
+			.map(TourParticipant::getUserId)
+			.collect(Collectors.toSet());
+	}
+
+	/** 집보기를 시작한 사람의 닉네임 (집보기 대화 알림 문구). 투어가 없으면 비어 있다. */
+	@Transactional(readOnly = true)
+	public Optional<String> findVisitorNickname(Long tourId) {
+		return tourRepository.findById(tourId).map(TourSession::getVisitorNickname);
 	}
 
 	/** SIG-01 입장할 때 받는 방 정보 */

@@ -124,6 +124,12 @@ public class ChatService {
 		return toPage(page, hasNext, hasNext ? page.getFirst().getId() : null);
 	}
 
+	/** 집보기가 끝날 때 알림(NOTI-01)에 쓸 집보기 대화 수. 탈퇴한 회원의 메시지는 세지 않는다. */
+	@Transactional(readOnly = true)
+	public long countTourMessages(Long tourId) {
+		return messageRepository.countByTourIdAndDeletedFalse(tourId);
+	}
+
 	/** AI 분석(REC-01)에서 대화 기록이 있는지 확인할 때 쓴다. */
 	@Transactional(readOnly = true)
 	public boolean hasMessages(Long workspaceId) {
