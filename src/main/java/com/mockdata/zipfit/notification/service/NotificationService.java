@@ -154,6 +154,38 @@ public class NotificationService {
 	 */
 	@Transactional(propagation = Propagation.REQUIRES_NEW)
 	public void deliver(List<Notification> notifications) {
+		send(notifications, true);
+	}
+
+	/**
+	 * 새 메시지 알림: 알림 소켓에 접속 중인 사람에게만 바로 보낸다(배지 갱신).
+	 * 웹 푸시는 {@link ChatNotificationScheduler}가 묶어서 {@link #pushPending}으로 보낸다.
+	 */
+	@Transactional(propagation = Propagation.REQUIRES_NEW)
+	public void deliverInApp(List<Notification> notifications) {
+		send(notifications, false);
+	}
+
+	/**
+	 * 묶어 둔 새 메시지 알림을 웹 푸시로 보낸다. 보내기 직전에 다시 확인해, 알림을 읽었거나 알림이 지워졌거나(그룹 삭제·탈퇴),
+	 * 그룹 멤버가 아니거나, 지금 알림 소켓에 접속해 앱 안 배지로 이미 보고 있으면 보내지 않는다.
+	 *
+	 * @return 확인을 통과해 푸시했으면 true (푸시 구독이 없어도 true)
+	 */
+	@Transactional(propagation = Propagation.REQUIRES_NEW)
+	public boolean pushPending(Long notificationId) {
+		Notification notification = notificationRepository.findById(notificationId).orElse(null);
+		if (notification == null || notification.isRead()
+			|| !memberRepository.existsByWorkspaceIdAndUserId(notification.getWorkspaceId(), notification.getUserId())
+			|| sessionRegistry.isConnected(notification.getUserId())) {
+			return false;
+		}
+		push(notification.getUserId(), toResponses(List.of(notification)).getFirst());
+		return true;
+	}
+
+	/** @param push false면 접속 중이 아닌 사람에게 웹 푸시를 보내지 않는다 (새 메시지 알림은 묶어서 따로 보낸다) */
+	private void send(List<Notification> notifications, boolean push) {
 		List<NotificationResponse> responses = toResponses(notifications);
 		for (NotificationResponse response : responses) {
 			Long userId = notifications.stream()
@@ -164,10 +196,16 @@ public class NotificationService {
 					new NotificationDtos.Created(response, countUnread(userId))));
 				continue;
 			}
-			for (PushSubscription subscription : subscriptionRepository.findAllByUserId(userId)) {
-				if (!webPushSender.send(subscription, response)) {
-					subscriptionRepository.delete(subscription);
-				}
+			if (push) {
+				push(userId, response);
+			}
+		}
+	}
+
+	private void push(Long userId, NotificationResponse response) {
+		for (PushSubscription subscription : subscriptionRepository.findAllByUserId(userId)) {
+			if (!webPushSender.send(subscription, response)) {
+				subscriptionRepository.delete(subscription);
 			}
 		}
 	}
