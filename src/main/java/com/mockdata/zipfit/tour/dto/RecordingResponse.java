@@ -44,7 +44,7 @@ public record RecordingResponse(
 	/**
 	 * 녹화 구간. 한 기기가 이어서 녹화한 부분이고 영상 파일 하나다(TOUR-07).
 	 *
-	 * @param endedAt 다음 구간이 열리거나 녹화가 끝난 시각 (열려 있으면 null)
+	 * @param endedAt 구간 영상이 끝난 시각. 구간이 닫힌 시각과 마지막 조각을 받은 시각 중 이른 쪽 (열려 있으면 null)
 	 */
 	public record Segment(int segmentNo, TourResponse.Visitor recorder, String mimeType, int chunkCount, long sizeBytes,
 		Instant startedAt, Instant endedAt) {

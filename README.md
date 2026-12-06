@@ -416,7 +416,7 @@ src/main/java/com/mockdata/zipfit/
 | `GET` | `/api/tours/{tourId}/ice-servers` | STUN·TURN 서버와 시간 제한 자격증명 (`expiresAt` 전에 다시 받기) | TOUR-02 |
 | `POST` | `/api/recordings/{recordingId}/segments` | 녹화 구간 열기 (방문자, 화면이 녹화를 시작할 때마다) `{ mimeType }` → `{ segmentNo }`. 열려 있던 구간은 닫힌다 | TOUR-07 |
 | `PUT` | `/api/recordings/{recordingId}/segments/{segmentNo}/chunks/{seq}` | 녹화 조각 올리기 (그 구간을 연 방문자, `application/octet-stream`, 구간마다 0부터 순서대로, 조각 10MB, 닫힌 뒤 2분까지 받음) → `{ chunkCount, sizeBytes }` | TOUR-07 |
-| `GET` | `/api/workspaces/{workspaceId}/recordings` | 다시 볼 수 있는 녹화 (최신순, 그룹 멤버, 구간 목록 `segments` 포함) | TOUR-08 |
+| `GET` | `/api/workspaces/{workspaceId}/recordings` | 다시 볼 수 있는 녹화 (최신순, 그룹 멤버, 구간 목록 `segments` 포함. 구간 `endedAt`은 닫힌 시각과 마지막 조각을 받은 시각 중 이른 쪽) | TOUR-08 |
 | `POST` | `/api/recordings/{recordingId}/tickets` | 재생 티켓 (그룹 멤버) → `{ ticket, expiresAt }`. 녹화 1건·받은 회원에 묶이고 30분 동안 여러 번 쓴다 | TOUR-08 |
 | `GET` | `/api/recordings/{recordingId}/segments/{segmentNo}/video?ticket=` | 구간 영상 (로그인 토큰 대신 티켓, `Range` 한 범위면 206, 범위가 틀리면 416, `Cache-Control: no-store`) | TOUR-08 |
 | `DELETE` | `/api/recordings/{recordingId}` | 녹화 삭제 (녹화한 방문자·동의한 참여자·호스트, 녹화 중에는 불가. 조각·구간·동의 기록을 함께 지운다) | TOUR-09 |
@@ -567,7 +567,7 @@ spring:
 | `push_subscription` | `UNIQUE (user_id, device_id)` | 기기 단위 구독 관리, 무효 구독 자동 정리 |
 | `chat_message` | 작성자 탈퇴 시 `content` NULL 처리 | 회원 탈퇴 시 대화 내용 파기 (NFR-016), 메시지 자체는 유지 |
 | `tour_recording` | `UNIQUE (active_tour_id)`, `expires_at` 인덱스 | 투어당 진행 중인 녹화 1개. `expires_at`(끝난 뒤 30일)이 지나면 구간·조각·동의 기록과 함께 지운다. 2026-12-06 전 녹화는 영상이 `RECORDING_DIR`에 있고 파일도 함께 지운다 (TOUR-07·09) |
-| `recording_segment` | `UNIQUE (recording_id, segment_no)` | 방문자 화면이 녹화를 새로 시작할 때마다 1행(영상 머리가 새로 생기므로 따로 재생). 녹화자·형식·크기·시각 |
+| `recording_segment` | `UNIQUE (recording_id, segment_no)` | 방문자 화면이 녹화를 새로 시작할 때마다 1행(영상 머리가 새로 생기므로 따로 재생). 녹화자·형식·크기·시각, 마지막 조각을 받은 시각(`last_chunk_at`, 재생 길이 계산용) |
 | `recording_chunk` | `UNIQUE (recording_id, segment_no, seq)` | AES-256-GCM으로 암호화한 조각(`bytea`). 매일 백업에서 내용은 뺀다 |
 | `recording_consent` | `UNIQUE (recording_id, user_id)` | 참여자별 동의·거절·시각·안내 문구 버전 기록. 녹화와 함께 지운다 |
 | `candidate` | 좌표+이름만 저장 (시설 정보 컬럼 없음) | 카카오 API 응답 비저장 원칙 (NFR-013) |

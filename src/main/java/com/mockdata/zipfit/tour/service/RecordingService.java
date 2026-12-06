@@ -195,7 +195,7 @@ public class RecordingService {
 		}
 		chunkRepository.save(new RecordingChunk(recordingId, segmentNo, seq, bytes.length,
 			vault.encrypt(recording.getStorageKey(), segmentNo, seq, bytes)));
-		segment.appendChunk(bytes.length);
+		segment.appendChunk(bytes.length, now);
 		recording.appendChunk(bytes.length);
 		return new ChunkResult(segment.getChunkCount(), segment.getSizeBytes());
 	}
@@ -295,8 +295,10 @@ public class RecordingService {
 		if (video.legacy()) {
 			return vault.readLegacy(video.storageKey(), seq);
 		}
-		byte[] stored = chunkRepository.findData(video.recordingId(), video.segmentNo(), seq)
-			.orElseThrow(() -> new BusinessException(ErrorCode.RECORDING_VIDEO_MISSING));
+		byte[] stored = chunkRepository.findData(video.recordingId(), video.segmentNo(), seq);
+		if (stored == null) {
+			throw new BusinessException(ErrorCode.RECORDING_VIDEO_MISSING);
+		}
 		return vault.decrypt(video.storageKey(), video.segmentNo(), seq, stored);
 	}
 
@@ -483,7 +485,7 @@ public class RecordingService {
 		return segments.stream()
 			.map(s -> new RecordingResponse.Segment(s.getSegmentNo(),
 				new TourResponse.Visitor(s.getRecorderUserId(), s.getRecorderNickname()), s.getMimeType(), s.getChunkCount(),
-				s.getSizeBytes(), s.getStartedAt(), s.getEndedAt()))
+				s.getSizeBytes(), s.getStartedAt(), s.mediaEndedAt()))
 			.toList();
 	}
 
