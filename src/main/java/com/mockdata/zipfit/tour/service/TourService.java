@@ -345,7 +345,8 @@ public class TourService {
 			tour.getStartedAt(),
 			tour.getEndedAt(),
 			tour.getEndReason(),
-			recordingService.findActive(tour.getId()).orElse(null)
+			recordingService.findActive(tour.getId()).orElse(null),
+			tour.isInProgress() && recordingService.isSkipped(tour.getId())
 		);
 	}
 

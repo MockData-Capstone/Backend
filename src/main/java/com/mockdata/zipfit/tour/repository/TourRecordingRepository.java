@@ -37,4 +37,10 @@ public interface TourRecordingRepository extends JpaRepository<TourRecording, Lo
 	List<TourRecording> findAllByWorkspaceId(Long workspaceId);
 
 	List<TourRecording> findAllByRecorderUserId(Long userId);
+
+	/** 남아 있는 녹화의 크기 합(바이트). 투어를 시작할 때 저장 공간 상한과 비교한다. */
+	@Query("select coalesce(sum(r.sizeBytes), 0) from TourRecording r")
+	long sumSizeBytes();
+
+	boolean existsByTourId(Long tourId);
 }

@@ -73,6 +73,7 @@ public class RecordingService {
 	private final Duration retention;
 	private final Duration uploadGrace;
 	private final long maxBytes;
+	private final long totalLimitBytes;
 	private final int maxChunkBytes;
 
 	public RecordingService(
@@ -86,7 +87,8 @@ public class RecordingService {
 		ApplicationEventPublisher eventPublisher,
 		@Value("${recording.retention:30d}") Duration retention,
 		@Value("${recording.upload-grace:2m}") Duration uploadGrace,
-		@Value("${recording.max-size:500MB}") DataSize maxSize,
+		@Value("${recording.max-size:4GB}") DataSize maxSize,
+		@Value("${recording.total-limit:10GB}") DataSize totalLimit,
 		@Value("${recording.max-chunk-size:10MB}") DataSize maxChunkSize
 	) {
 		this.recordingRepository = recordingRepository;
@@ -100,15 +102,22 @@ public class RecordingService {
 		this.retention = retention;
 		this.uploadGrace = uploadGrace;
 		this.maxBytes = maxSize.toBytes();
+		this.totalLimitBytes = totalLimit.toBytes();
 		this.maxChunkBytes = (int) maxChunkSize.toBytes();
 	}
 
 	/**
 	 * TOUR-07 투어를 시작하면 녹화를 만들고 시작한 사람의 동의를 남긴다. 투어 행을 저장한 같은 transaction에서 부른다.
-	 * 녹화 형식은 화면이 첫 구간을 열 때 받는다.
+	 * 녹화 형식은 화면이 첫 구간을 열 때 받는다. 남아 있는 녹화의 합계가 상한 이상이면 녹화 없이 시작한다
+	 * (화면은 {@link #isSkipped}로 "저장 공간이 부족해 녹화되지 않아요"를 보여 준다).
 	 */
 	@Transactional
 	public void startForTour(TourSession tour, Long userId, String nickname) {
+		long total = recordingRepository.sumSizeBytes();
+		if (total >= totalLimitBytes) {
+			log.warn("녹화 합계 {}바이트가 상한 {}바이트 이상이라 투어 {}를 녹화 없이 시작한다.", total, totalLimitBytes, tour.getId());
+			return;
+		}
 		Instant now = Instant.now();
 		TourRecording recording = recordingRepository.save(new TourRecording(tour, userId, nickname, retention, now));
 		RecordingConsent consent = new RecordingConsent(recording.getId(), userId, nickname, NOTICE_VERSION, now);
@@ -294,6 +303,12 @@ public class RecordingService {
 			.toList();
 		deleteAll(expired);
 		return expired.size();
+	}
+
+	/** TOUR-03 저장 공간이 모자라 녹화 없이 시작한 투어인지 (이 투어의 녹화 행이 없음) */
+	@Transactional(readOnly = true)
+	public boolean isSkipped(Long tourId) {
+		return !recordingRepository.existsByTourId(tourId);
 	}
 
 	/** TOUR-03 투어 상태에 붙이는 진행 중인 녹화 */
