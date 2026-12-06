@@ -102,7 +102,7 @@ public class WorkspaceSocketHandler extends TextWebSocketHandler {
 		Long workspaceId = (Long) session.getAttributes().get(WORKSPACE_ID);
 		try {
 			ChatService.SendResult result = chatService.send(
-				workspaceId, SocketSessions.userId(session), request.clientMessageId(), request.content()
+				workspaceId, SocketSessions.userId(session), request.clientMessageId(), request.content(), request.tourId()
 			);
 			// 새로 저장한 메시지는 커밋 뒤 멤버 전원에게 간다. 재전송이면 보낸 연결에만 확정 메시지를 돌려준다.
 			if (!result.created()) {

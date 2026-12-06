@@ -1,6 +1,7 @@
 package com.mockdata.zipfit.chat.service;
 
 import com.mockdata.zipfit.chat.dto.ChatMessageResponse;
+import com.mockdata.zipfit.chat.dto.ChatMessageResponse.TourTag;
 import com.mockdata.zipfit.chat.entity.ChatMessage;
 import com.mockdata.zipfit.chat.repository.ChatMessageRepository;
 import com.mockdata.zipfit.common.dto.CursorPage;
@@ -9,13 +10,23 @@ import com.mockdata.zipfit.common.event.WorkspaceDeletingEvent;
 import com.mockdata.zipfit.common.event.WorkspaceEvent;
 import com.mockdata.zipfit.common.exception.BusinessException;
 import com.mockdata.zipfit.common.exception.ErrorCode;
+import com.mockdata.zipfit.tour.dto.TourResponse;
+import com.mockdata.zipfit.tour.entity.TourParticipant;
+import com.mockdata.zipfit.tour.entity.TourSession;
+import com.mockdata.zipfit.tour.repository.TourParticipantRepository;
+import com.mockdata.zipfit.tour.repository.TourSessionRepository;
 import com.mockdata.zipfit.workspace.entity.WorkspaceMember;
 import com.mockdata.zipfit.workspace.service.WorkspaceAccess;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Collections;
 import java.util.List;
+import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
+import java.util.function.Function;
+import java.util.stream.Collectors;
 import lombok.RequiredArgsConstructor;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.context.event.EventListener;
@@ -35,13 +46,23 @@ public class ChatService {
 	private final ChatMessageRepository messageRepository;
 	private final WorkspaceAccess workspaceAccess;
 	private final ApplicationEventPublisher eventPublisher;
+	private final TourSessionRepository tourRepository;
+	private final TourParticipantRepository participantRepository;
+
+	/** 그룹 화면에서 보낸 메시지. {@link #send(Long, Long, String, String, Long)}에서 tourId가 null인 경우다. */
+	@Transactional
+	public SendResult send(Long workspaceId, Long userId, String clientMessageId, String content) {
+		return send(workspaceId, userId, clientMessageId, content, null);
+	}
 
 	/**
 	 * 저장한 뒤 커밋되면 CHAT_MESSAGE로 멤버 전원에게 보낸다.
 	 * 같은 clientMessageId로 다시 보내면 새로 저장하지 않고 기존 메시지를 돌려준다(created = false).
+	 *
+	 * @param tourId 집보기 화면에서 보냈으면 그 투어 ID(집보기 대화). 같은 그룹의 진행 중인 투어에 지금 참여 중이어야 한다
 	 */
 	@Transactional
-	public SendResult send(Long workspaceId, Long userId, String clientMessageId, String content) {
+	public SendResult send(Long workspaceId, Long userId, String clientMessageId, String content, Long tourId) {
 		// 메시지 저장·응답에 Workspace와 작성자가 필요하므로 멤버와 함께 한 번에 가져온다.
 		WorkspaceMember member = workspaceAccess.requireMemberWithWorkspaceAndUser(workspaceId, userId);
 		if (clientMessageId == null || clientMessageId.isBlank()
@@ -52,7 +73,7 @@ public class ChatService {
 			workspaceId, userId, clientMessageId
 		);
 		if (existing.isPresent()) {
-			return new SendResult(ChatMessageResponse.of(existing.get()), false);
+			return new SendResult(toResponses(List.of(existing.get())).getFirst(), false);
 		}
 		if (content == null || content.isBlank()) {
 			throw new BusinessException(ErrorCode.EMPTY_MESSAGE);
@@ -60,12 +81,13 @@ public class ChatService {
 		if (content.length() > ChatMessage.CONTENT_MAX_LENGTH) {
 			throw new BusinessException(ErrorCode.MESSAGE_TOO_LONG);
 		}
+		TourTag tour = tourId == null ? null : tagOf(requireTourParticipant(workspaceId, tourId, userId));
 
 		ChatMessage message = messageRepository.saveAndFlush(
-			new ChatMessage(member.getWorkspace(), member.getUser(), clientMessageId, content)
+			new ChatMessage(member.getWorkspace(), member.getUser(), clientMessageId, content, tourId)
 		);
 		member.getWorkspace().touch(Instant.now());
-		ChatMessageResponse response = ChatMessageResponse.of(message);
+		ChatMessageResponse response = ChatMessageResponse.of(message, tour);
 		eventPublisher.publishEvent(new WorkspaceEvent(workspaceId, CHAT_MESSAGE, response));
 		return new SendResult(response, true);
 	}
@@ -134,9 +156,52 @@ public class ChatService {
 		messageRepository.anonymizeBySenderId(event.userId());
 	}
 
-	private static CursorPage<ChatMessageResponse> toPage(List<ChatMessage> page, boolean hasNext, Long nextCursor) {
+	/**
+	 * 집보기 대화: 같은 그룹의 진행 중인 투어에 지금 참여 중인 사람만 보낸다. 다른 그룹의 투어는 없는 것으로 본다.
+	 * 투어가 끝나는 것과 동시에 보내면 끝난 직후에 저장될 수 있다 (잠그지 않음).
+	 */
+	private TourSession requireTourParticipant(Long workspaceId, Long tourId, Long userId) {
+		TourSession tour = tourRepository.findById(tourId)
+			.filter(t -> t.getWorkspace().getId().equals(workspaceId))
+			.orElseThrow(() -> new BusinessException(ErrorCode.TOUR_NOT_FOUND));
+		if (!tour.isInProgress()) {
+			throw new BusinessException(ErrorCode.TOUR_NOT_IN_PROGRESS);
+		}
+		participantRepository.findByTourIdAndUserId(tourId, userId)
+			.filter(TourParticipant::isActive)
+			.orElseThrow(() -> new BusinessException(ErrorCode.NOT_TOUR_PARTICIPANT));
+		return tour;
+	}
+
+	/** 집보기 메시지의 투어 정보를 한 번에 읽어 붙인다. */
+	private List<ChatMessageResponse> toResponses(List<ChatMessage> messages) {
+		Map<Long, TourTag> tags = tourTags(messages);
+		return messages.stream()
+			.map(m -> ChatMessageResponse.of(m, m.getTourId() == null ? null : tags.get(m.getTourId())))
+			.toList();
+	}
+
+	/** 메시지들의 투어 ID → 투어 정보. 투어 이력이 없으면 ID만 담는다. */
+	Map<Long, TourTag> tourTags(Collection<ChatMessage> messages) {
+		List<Long> tourIds = messages.stream().map(ChatMessage::getTourId).filter(Objects::nonNull).distinct().toList();
+		if (tourIds.isEmpty()) {
+			return Map.of();
+		}
+		Map<Long, TourTag> tags = tourRepository.findAllById(tourIds).stream()
+			.collect(Collectors.toMap(TourSession::getId, ChatService::tagOf));
+		return tourIds.stream().collect(Collectors.toMap(Function.identity(),
+			id -> tags.getOrDefault(id, new TourTag(id, null, null))));
+	}
+
+	private static TourTag tagOf(TourSession tour) {
+		return new TourTag(tour.getId(),
+			new TourResponse.Visitor(tour.getVisitorUserId(), tour.getVisitorNickname()),
+			tour.getCandidateId() == null ? null : new TourResponse.TourCandidate(tour.getCandidateId(), tour.getCandidateName()));
+	}
+
+	private CursorPage<ChatMessageResponse> toPage(List<ChatMessage> page, boolean hasNext, Long nextCursor) {
 		return new CursorPage<>(
-			page.stream().map(ChatMessageResponse::of).toList(),
+			toResponses(page),
 			nextCursor == null ? null : nextCursor.toString(),
 			hasNext
 		);
