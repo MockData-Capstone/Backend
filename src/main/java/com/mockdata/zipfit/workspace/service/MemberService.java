@@ -5,6 +5,7 @@ import com.mockdata.zipfit.common.event.UserWithdrawingEvent;
 import com.mockdata.zipfit.common.event.WorkspaceEvent;
 import com.mockdata.zipfit.common.exception.BusinessException;
 import com.mockdata.zipfit.common.exception.ErrorCode;
+import com.mockdata.zipfit.workspace.dto.MemberProfileDetailResponse;
 import com.mockdata.zipfit.workspace.dto.MemberResponse;
 import com.mockdata.zipfit.workspace.entity.WorkspaceMember;
 import com.mockdata.zipfit.workspace.entity.WorkspaceRole;
@@ -40,6 +41,25 @@ public class MemberService {
 		return memberRepository.findAllByWorkspaceIdOrderByCreatedAtAscIdAsc(workspaceId).stream()
 			.map(member -> MemberResponse.of(member, sessionRegistry.isConnected(workspaceId, member.getUser().getId())))
 			.toList();
+	}
+
+	/**
+	 * MEM-07 멤버 프로필. 같은 Workspace 멤버끼리만 볼 수 있고, 대상이 이 Workspace를 나갔으면 404다.
+	 * 속한 그룹은 조회한 사람과 함께 속한 Workspace만 보여준다.
+	 */
+	@Transactional(readOnly = true)
+	public MemberProfileDetailResponse getMemberProfile(Long workspaceId, Long userId, Long targetUserId) {
+		workspaceAccess.requireMember(workspaceId, userId);
+		WorkspaceMember target = memberRepository.findWithWorkspaceAndUserByWorkspaceIdAndUserId(workspaceId, targetUserId)
+			.orElseThrow(() -> new BusinessException(ErrorCode.MEMBER_NOT_FOUND));
+		List<MemberProfileDetailResponse.SharedWorkspace> shared = memberRepository
+			.findSharedWorkspaces(targetUserId, userId).stream()
+			.map(workspace -> new MemberProfileDetailResponse.SharedWorkspace(workspace.getId(), workspace.getName()))
+			.toList();
+		return new MemberProfileDetailResponse(
+			targetUserId, target.getUser().getNickname(), target.getUser().getProfileImageUrl(),
+			target.getUser().getCreatedAt(), target.getRole(), target.getJoinedAt(), shared
+		);
 	}
 
 	/** MEM-04 호스트는 항상 1명이다. 기존 호스트는 일반 멤버가 된다. */

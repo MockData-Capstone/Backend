@@ -5,6 +5,7 @@ import com.mockdata.zipfit.common.security.CurrentUser;
 import com.mockdata.zipfit.workspace.dto.CurrentInvitationResponse;
 import com.mockdata.zipfit.workspace.dto.DelegateHostRequest;
 import com.mockdata.zipfit.workspace.dto.InvitationResponse;
+import com.mockdata.zipfit.workspace.dto.MemberProfileDetailResponse;
 import com.mockdata.zipfit.workspace.dto.MemberResponse;
 import com.mockdata.zipfit.workspace.dto.WorkspaceResponse;
 import com.mockdata.zipfit.workspace.service.InvitationService;
@@ -50,6 +51,16 @@ public class MemberController {
 	@GetMapping("/members")
 	public ListResponse<MemberResponse> getMembers(@CurrentUser Long userId, @PathVariable Long workspaceId) {
 		return new ListResponse<>(memberService.getMembers(workspaceId, userId));
+	}
+
+	/** MEM-07 멤버 프로필 (채팅에서 상대 프로필 열기) */
+	@GetMapping("/members/{targetUserId}/profile")
+	public MemberProfileDetailResponse getMemberProfile(
+		@CurrentUser Long userId,
+		@PathVariable Long workspaceId,
+		@PathVariable Long targetUserId
+	) {
+		return memberService.getMemberProfile(workspaceId, userId, targetUserId);
 	}
 
 	/** MEM-04 호스트 위임. 바뀐 Workspace 상세를 돌려준다(내 역할은 MEMBER). */
