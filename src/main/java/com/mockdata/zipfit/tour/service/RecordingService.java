@@ -295,8 +295,10 @@ public class RecordingService {
 		if (video.legacy()) {
 			return vault.readLegacy(video.storageKey(), seq);
 		}
-		byte[] stored = chunkRepository.findData(video.recordingId(), video.segmentNo(), seq)
-			.orElseThrow(() -> new BusinessException(ErrorCode.RECORDING_VIDEO_MISSING));
+		byte[] stored = chunkRepository.findData(video.recordingId(), video.segmentNo(), seq);
+		if (stored == null) {
+			throw new BusinessException(ErrorCode.RECORDING_VIDEO_MISSING);
+		}
 		return vault.decrypt(video.storageKey(), video.segmentNo(), seq, stored);
 	}
 
