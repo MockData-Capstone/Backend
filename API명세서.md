@@ -1,7 +1,7 @@
 # 📊 ZIPFIT API명세서
 
 > ℹ️ Notion ZIPFIT API명세서의 로컬 미러입니다(2026-11-01 내보내기 기준). 노션 게스트 권한만 있는 팀원과 Claude 연동을 위해 저장소에 둔 사본입니다.
-> **2026-12-03에 실제 구현(백엔드 `develop`, PR #38까지)에 맞춰 고쳤습니다.** 2026-12-07에 집보기 구현(PR #45~#52: 누구나 투어 시작·볼 후보지, 호스트 넘기기, 캠·마이크 상태, 집보기 대화)을 반영했습니다. 요청·응답 필드와 소켓 메시지 모양은 [`README.md`](./README.md)의 "API 개요"를 기준으로 합니다. 기능 단위 규칙은 [`기능명세서.md`](./기능명세서.md)를 따릅니다.
+> **2026-12-03에 실제 구현(백엔드 `develop`, PR #38까지)에 맞춰 고쳤습니다.** 2026-12-07에 집보기 구현(PR #45~#51: 누구나 투어 시작·볼 후보지, 호스트 넘기기, 캠·마이크 상태. PR #52(merge 전): 집보기 대화)을 반영했습니다. 요청·응답 필드와 소켓 메시지 모양은 [`README.md`](./README.md)의 "API 개요"를 기준으로 합니다. 기능 단위 규칙은 [`기능명세서.md`](./기능명세서.md)를 따릅니다.
 
 ## auth
 
@@ -152,7 +152,7 @@
 | 녹화 조각 올리기 | PUT | `/api/recordings/{recordingId}/segments/{segmentNo}/chunks/{seq}` | [TOUR-07] 그 구간을 연 사람이 MediaRecorder 조각을 `application/octet-stream`으로 구간마다 0번부터 순서대로 올리고 `{ chunkCount, sizeBytes }`(이 구간의 값)를 받는다. 이미 받은 순번은 무시하고 건너뛴 순번은 409다. 조각은 10MB, 녹화 하나는 모든 구간을 합해 4GiB까지이며 넘으면 녹화를 끝내고 409 `RECORDING_TOO_LARGE`다. 서버는 AES-256-GCM으로 암호화해 DB에 저장한다. 구간이 닫히거나 녹화가 끝난 뒤 2분 동안은 마지막 조각을 받는다. |
 | 녹화 목록 조회 | GET | `/api/workspaces/{workspaceId}/recordings` | [TOUR-08] 다시 볼 수 있는 녹화를 최신순으로 반환한다(녹화한 방문자, 본 후보지 `candidate`(후보지 없이 시작했으면 `null`), 시작·종료 시각, 크기, 동의 기록, 자동 삭제 시각, 구간 목록 `segments`). 그룹 멤버만 조회한다. DB 저장 전에 디스크에 저장한 녹화는 0번 구간 하나로 보인다. |
 | 녹화 재생 티켓 받기 | POST | `/api/recordings/{recordingId}/tickets` | [TOUR-08] 끝난 녹화를 볼 재생 티켓 `{ ticket, expiresAt }`(201)을 그룹 멤버에게 준다. video 요소는 로그인 토큰을 보낼 수 없어서 영상 주소에 붙인다. 녹화 1건과 받은 회원에 묶이고 30분 동안 여러 번 쓴다. 끝나지 않은 녹화는 404다. |
-| 다시보기 대화 조회 | GET | `/api/recordings/{recordingId}/messages` | [TOUR-08] 녹화한 집보기에서 보낸 메시지(`tourId`가 같은 메시지)를 시간순으로 `{ items: [{ messageId, sender, content, deleted, createdAt, offsetMs }] }`로 반환한다. `offsetMs`는 녹화 시작부터 보낸 시각까지(밀리초, 음수면 녹화 시작 전)이고 구간 사이 빈틈을 포함한다. 그룹 멤버만 보고, 끝나지 않은 녹화는 404다. |
+| 다시보기 대화 조회 | GET | `/api/recordings/{recordingId}/messages` | [TOUR-08] 녹화한 집보기에서 보낸 메시지(`tourId`가 같은 메시지)를 시간순으로 `{ items: [{ messageId, sender, content, deleted, createdAt, offsetMs }] }`로 반환한다. `offsetMs`는 녹화 시작 시각(투어 시작 시각과 같다)부터 보낸 시각까지(밀리초)이고 구간 사이 빈틈을 포함한다. 그룹 멤버만 보고, 끝나지 않은 녹화는 404다. |
 | 녹화 구간 영상 보기 | GET | `/api/recordings/{recordingId}/segments/{segmentNo}/video?ticket=` | [TOUR-08] 로그인 토큰 없이 재생 티켓으로 확인한다(없거나 만료·다른 녹화면 401 `RECORDING_TICKET_INVALID`, 그룹을 나갔으면 403). 구간의 조각을 복호화해 이어서 내보내고 캐시하지 않는다(`Cache-Control: no-store`, `Accept-Ranges: bytes`). `Range` 한 범위에는 206과 `Content-Range`로 그 부분만 보내고, 형식이 틀리거나 범위 밖이거나 여러 범위면 416 `RECORDING_RANGE_NOT_SATISFIABLE`이다. 조각 내용이 없으면(백업으로 되살린 녹화) 404 `RECORDING_VIDEO_MISSING`이다. (옛 `GET /api/recordings/{recordingId}/video`는 없앴다) |
 | 녹화 삭제 | DELETE | `/api/recordings/{recordingId}` | [TOUR-09] 녹화한 방문자, 그 녹화에 동의한 참여자, Workspace 호스트가 영상 조각·구간과 동의 기록을 지운다. 녹화 중에는 지울 수 없다. 끝난 뒤 30일이 지나면 서버가 자동으로 지운다. |
 | 투어 시작 통지 | WS | `TOUR_STARTED` / `TOUR_ENDED` / `TOUR_HOST_CHANGED` | [TOUR-01·04·11 보조] 투어가 시작되거나 끝나거나 호스트가 바뀌면 Workspace 소켓 멤버 전원에게 투어 상태(끝나면 `{ tourId, reason }`)를 보낸다. |
@@ -175,7 +175,7 @@
 | 기능명 | Method | Endpoint | 설명 |
 |---|---|---|---|
 | 알림 소켓 접속 | WS | `/ws/notifications?token=` | [NOTI-01] 로그인한 동안 열어 두며 서버가 보내기만 한다. 같은 회원의 여러 탭·기기 연결에 모두 전달하되 알림은 한 번만 기록한다. 토큰이 만료되면 서버가 연결을 닫는다. |
-| 새 알림 통지 | WS | `NOTIFICATION_CREATED` | [NOTI-01] 새 알림과 읽지 않은 개수를 접속 중인 대상에게 보낸다. 행위자 본인에게는 보내지 않는다. 새 메시지 알림은 Workspace별로 읽지 않은 1건에 묶이고 `count`가 늘어나며, 그 Workspace 소켓에 접속해 있으면 보내지 않는다. 집보기 대화(`tour`가 있는 메시지)는 지금 그 집보기에 참여 중인 사람에게 보내지 않고, 집보기가 끝나면 한 번도 참여하지 않은 멤버에게 푸시를 1번 보낸다. 알림 유형은 `MEMBER_JOINED`, `NEW_MESSAGE`, `ANALYSIS_COMPLETED`, `VOTE_NEEDED`, `TOUR_STARTED`다. |
+| 새 알림 통지 | WS | `NOTIFICATION_CREATED` | [NOTI-01] 새 알림과 읽지 않은 개수를 접속 중인 대상에게 보낸다. 행위자 본인에게는 보내지 않는다. 새 메시지 알림은 Workspace별로 읽지 않은 1건에 묶이고 `count`가 늘어나며, 그 Workspace 소켓에 접속해 있으면 보내지 않는다. 집보기 대화(`tour`가 있는 메시지)는 지금 그 집보기에 참여 중인 사람에게 보내지 않고, 집보기가 끝나면 한 번도 참여하지 않았고 그룹 화면을 보고 있지 않은 멤버에게 푸시를 1번 보낸다(집보기 대화가 0개이거나, 새 메시지 알림을 이미 읽었거나, 알림 소켓에 접속해 있으면 보내지 않는다). 알림 유형은 `MEMBER_JOINED`, `NEW_MESSAGE`, `ANALYSIS_COMPLETED`, `VOTE_NEEDED`, `TOUR_STARTED`다. |
 | 읽음 상태 동기화 | WS | `NOTIFICATION_READ` | [NOTI-03 보조] 읽음 처리하면 같은 회원의 다른 연결에 읽은 알림 ID와 읽지 않은 개수를 보낸다. |
 | 알림함 조회 | GET | `/api/notifications?cursor=&size=&unreadOnly=` | [NOTI-02] 내 알림을 최신순 커서 페이지(`{ items, nextCursor, hasNext, unreadCount }`)로 반환한다. 나간 Workspace의 알림은 빼고, 삭제된 리소스의 알림은 링크를 비활성으로 표시한다. 2주가 지난 알림은 반환하지 않는다. |
 | 읽지 않은 알림 개수 조회 | GET | `/api/notifications/unread-count` | [NOTI-02 보조] 헤더 배지에 쓸 읽지 않은 개수만 반환한다. |
