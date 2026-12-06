@@ -54,8 +54,11 @@ public class RecordingSegment {
 	@Column(nullable = false)
 	private Instant startedAt;
 
-	/** 다음 구간이 열리거나 녹화가 끝난 시각. 열려 있으면 null */
+	/** 다음 구간이 열리거나 녹화가 끝난 시각. 열려 있으면 null. 늦게 온 조각을 받는 기준이다. */
 	private Instant endedAt;
+
+	/** 마지막으로 조각을 받은 시각. 기기가 조각을 만들자마자 올리므로 구간 영상이 끝난 시각에 가깝다. */
+	private Instant lastChunkAt;
 
 	public RecordingSegment(Long recordingId, int segmentNo, Long recorderUserId, String recorderNickname,
 		String mimeType, Instant now) {
@@ -80,9 +83,22 @@ public class RecordingSegment {
 		return endedAt == null || endedAt.plus(grace).isAfter(now);
 	}
 
-	public void appendChunk(long bytes) {
+	public void appendChunk(long bytes, Instant now) {
 		this.chunkCount++;
 		this.sizeBytes += bytes;
+		this.lastChunkAt = now;
+	}
+
+	/**
+	 * 재생 막대에 쓰는 구간 영상의 끝 시각 (TOUR-08). 열려 있으면 null.
+	 * 닫힌 시각을 그대로 쓰면 조각을 놓쳤거나 송출 화면을 떠나 녹화가 먼저 멈춘 뒤의 시간까지 길이에 들어가므로,
+	 * 마지막 조각을 받은 시각이 더 이르면 그 시각을 쓴다. 조각 시각이 없으면(이 열을 넣기 전 녹화) 닫힌 시각을 쓴다.
+	 */
+	public Instant mediaEndedAt() {
+		if (endedAt == null || lastChunkAt == null) {
+			return endedAt;
+		}
+		return lastChunkAt.isBefore(endedAt) ? lastChunkAt : endedAt;
 	}
 
 	public void close(Instant now) {

@@ -195,7 +195,7 @@ public class RecordingService {
 		}
 		chunkRepository.save(new RecordingChunk(recordingId, segmentNo, seq, bytes.length,
 			vault.encrypt(recording.getStorageKey(), segmentNo, seq, bytes)));
-		segment.appendChunk(bytes.length);
+		segment.appendChunk(bytes.length, now);
 		recording.appendChunk(bytes.length);
 		return new ChunkResult(segment.getChunkCount(), segment.getSizeBytes());
 	}
@@ -485,7 +485,7 @@ public class RecordingService {
 		return segments.stream()
 			.map(s -> new RecordingResponse.Segment(s.getSegmentNo(),
 				new TourResponse.Visitor(s.getRecorderUserId(), s.getRecorderNickname()), s.getMimeType(), s.getChunkCount(),
-				s.getSizeBytes(), s.getStartedAt(), s.getEndedAt()))
+				s.getSizeBytes(), s.getStartedAt(), s.mediaEndedAt()))
 			.toList();
 	}
 

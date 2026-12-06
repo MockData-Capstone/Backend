@@ -230,6 +230,30 @@ class RecordingIntegrationTest extends ScenarioTestSupport {
 
 		video(third, recordingId, 0).andExpect(content().string("abcdef"));
 		video(third, recordingId, 1).andExpect(content().string("XY"));
+	}
+
+	@Test
+	@DisplayName("TOUR-08 녹화 목록의 구간 끝 시각은 마지막 조각을 받은 시각이 더 이르면 그 시각이고, 서버의 닫힌 시각은 그대로다")
+	void segmentEndsAtLastChunk() throws Exception {
+		openSegment(guest, recordingId);
+		uploadChunk(guest, recordingId, 0, 0, "ab");
+		// 20초 전에 마지막 조각을 받고 그 뒤로는 녹화가 멈춘 경우 (조각을 놓쳤거나 화면을 떠남)
+		Instant lastChunk = Instant.parse("2026-12-06T14:00:20.123456Z");
+		jdbcTemplate.update("update recording_segment set started_at = ?, last_chunk_at = ? where recording_id = ? and segment_no = 0",
+			Timestamp.from(lastChunk.minusSeconds(20)), Timestamp.from(lastChunk), recordingId);
+		openSegment(guest, recordingId);
+		uploadChunk(guest, recordingId, 1, 0, "cd");
+		endTour();
+
+		String body = mockMvc.perform(bearer(get("/api/workspaces/%d/recordings".formatted(workspaceId)), third))
+			.andReturn().getResponse().getContentAsString();
+		Instant firstEnded = Instant.parse(JsonPath.read(body, "$.items[0].segments[0].endedAt"));
+		Instant secondStarted = Instant.parse(JsonPath.read(body, "$.items[0].segments[1].startedAt"));
+		Instant secondEnded = Instant.parse(JsonPath.read(body, "$.items[0].segments[1].endedAt"));
+		assertThat(firstEnded).isEqualTo(lastChunk);
+		assertThat(segmentRepository.findByRecordingIdAndSegmentNo(recordingId, 0).orElseThrow().getEndedAt())
+			.isEqualTo(secondStarted);
+		assertThat(secondEnded).isAfterOrEqualTo(secondStarted);
 		video(third, recordingId, 2)
 			.andExpect(status().isNotFound())
 			.andExpect(jsonPath("$.code").value(ErrorCode.RECORDING_NOT_FOUND.name()));
