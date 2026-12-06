@@ -7,6 +7,7 @@ import java.time.Instant;
 public record TourHistoryResponse(
 	Long tourId,
 	TourResponse.Visitor visitor,
+	TourResponse.TourCandidate candidate,
 	Instant startedAt,
 	Instant endedAt,
 	EndReason endReason
