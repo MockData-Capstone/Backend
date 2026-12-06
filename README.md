@@ -77,7 +77,7 @@
 | **6. 조건 확정·매물 연동** | `COND-01~03`, `LINK-01~02` | LLM 추출 조건을 초기값으로 조건 확정(Workspace당 1건), 네이버부동산·다방 검색결과 **딥링크 생성**(크롤링 없음) | P0 |
 | **7. 미니게임·실시간 투어** | `GAME-01~06` | 룰렛/가위바위보로 방문자 1명 선정, 진행 중단 가능 | P0 (이력 조회는 P1) |
 | | `TOUR-01~06`, `SIG-01~06` | 모바일 웹 송출(방문자) → P2P 우선, 불가 시 TURN 중계 → 끊김 시 자동 재연결·재참여. **최대 6인**(4인부터 검증), **10분 이상 끊김 없이 유지** | P0 (이력 조회는 P1) |
-| | `TOUR-07~09` | 투어 녹화: **참여자 전원 동의**해야 시작, 녹화 중 표시, **AES-256-GCM 암호화 저장**, 그룹 멤버만 다시 보기, **30일 뒤 자동 삭제** | P1 |
+| | `TOUR-07~09` | 투어 녹화: **투어 시작 때 자동 녹화**(참여자는 참여할 때 동의), 녹화 중 표시, **AES-256-GCM 암호화 저장**, 그룹 멤버만 다시 보기, **30일 뒤 자동 삭제** | P1 |
 | **공통. 알림** | `NOTI-01~05` | 새 멤버 입장·새 메시지·AI 분석 완료·투표·투어 시작 — 앱 내 알림(P1) → 알림함 → 웹 푸시(P2) | P1 (웹 푸시는 P2) |
 
 > ⚠️ **기존 F-01~F-09 체계는 폐기되었다.** 위 도메인 기능 ID(`AUTH`/`WS`/`MEM`/`CHAT`/`REC`/`LOC`/`CAND`/`CMP`/`VOTE`/`COND`/`LINK`/`GAME`/`TOUR`/`SIG`/`NOTI`)가 PRD FR-xxx 요구사항을 구현 단위로 쪼갠 최신 기준이다.
@@ -231,10 +231,11 @@ java -jar build/libs/*.jar
 | `MAIL_FROM` | 보내는 주소 | `MAIL_USERNAME`과 같음 (기본값) | ⬜ |
 | `INVITATION_EXPIRATION` | 초대 링크 만료 (Duration) | `7d` (기본값) | ⬜ (MEM-01) |
 | `STORAGE_LOCAL_DIR` / `PUBLIC_BASE_URL` | 업로드 파일 저장 폴더 / 이미지 URL 앞부분 | `uploads` / `http://localhost:8080` | ⬜ (AUTH-05) |
-| `RECORDING_DIR` | 투어 녹화(암호화한 조각) 저장 폴더. `/uploads`처럼 공개로 서빙하지 않는다 | `recordings` (기본값) | ⬜ (TOUR-07) |
+| `RECORDING_DIR` | 2026-12-06 전에 디스크에 저장한 투어 녹화(암호화한 조각)를 읽는 폴더. 새 녹화는 DB에 저장한다. `/uploads`처럼 공개로 서빙하지 않는다 | `recordings` (기본값) | ⬜ (TOUR-07) |
 | `RECORDING_ENCRYPTION_KEY` | 녹화 암호화 키 (Base64 32바이트, `openssl rand -base64 32`). 비우면 `JWT_SECRET`에서 만든다(개발용). 바꾸면 기존 녹화를 열 수 없다 | - | ✅ (배포, TOUR-07) |
 | `RECORDING_RETENTION` | 녹화 보관 기간 (Duration). 동의 팝업에 그대로 보인다 | `30d` (기본값) | ⬜ (TOUR-09) |
-| `RECORDING_MAX_SIZE` | 녹화 1개 최대 크기 (넘으면 녹화를 끝낸다) | `500MB` (기본값) | ⬜ (TOUR-07) |
+| `RECORDING_MAX_SIZE` | 녹화 1개 최대 크기, 모든 구간 합계 (넘으면 녹화를 끝낸다) | `4GB` (기본값, 4GiB) | ⬜ (TOUR-07) |
+| `RECORDING_TOTAL_LIMIT` | 남아 있는 녹화 전체 크기 상한. 넘으면 새 투어는 녹화 없이 시작한다(`recordingSkipped: true`). 최악은 이 값 + 녹화 1개 최대 크기 | `10GB` (기본값, 10GiB) | ⬜ (TOUR-07) |
 | `AI_BASE_URL` | AI 서버 주소. 비우면 `FakeAiClient` 가짜 응답 | - | ⬜ (REC, LOC-01·02) |
 | `AI_READ_TIMEOUT` | AI 서버 응답 대기 | `30s` (기본값) | ⬜ |
 | `VWORLD_API_KEY` | 브이월드 인증키 (일조 추정용 GIS건물통합정보). 없으면 일조는 "정보 없음" | - | ⬜ (LOC-04) |
@@ -405,7 +406,7 @@ src/main/java/com/mockdata/zipfit/
 | `POST` | `/api/minigames/{gameId}/draw` | 룰렛 추첨 | GAME-02 |
 | `POST` | `/api/minigames/{gameId}/rounds/{roundNo}/choices` | 가위바위보 선택 `{ choice: ROCK \| PAPER \| SCISSORS }` (10초 안에 안 내면 서버가 무작위) | GAME-02 |
 | `DELETE` | `/api/minigames/{gameId}` | 게임 중단 (시작한 멤버). 지우지 않고 `ABORTED`가 된 게임을 200으로 돌려준다 | GAME-04 |
-| `POST` | `/api/workspaces/{workspaceId}/tours` | 투어 시작 (가장 최근 미니게임 방문자) → `{ tour, signalingPath, ice }` | TOUR-01 |
+| `POST` | `/api/workspaces/{workspaceId}/tours` | 투어 시작 (가장 최근 미니게임 방문자) → `{ tour, signalingPath, ice }`. 녹화도 함께 시작한다(녹화 합계가 상한 이상이면 녹화 없이, `recordingSkipped: true`) | TOUR-01, TOUR-07 |
 | `GET` | `/api/workspaces/{workspaceId}/tours/current` | 투어 상태·참여자·연결 상태 (없으면 `tour: null`) | TOUR-03 |
 | `GET` | `/api/workspaces/{workspaceId}/tours` | 종료된 투어 이력 | TOUR-06 |
 | `POST` | `/api/tours/{tourId}/participants?recordingConsent=` | 투어 참여 (방문자 포함 최대 6명) → `{ tour, signalingPath, ice }`. 녹화 중이면 `recordingConsent=true`로 동의해야 한다(아니면 409 `RECORDING_CONSENT_REQUIRED`) | TOUR-02, TOUR-07 |
@@ -413,13 +414,12 @@ src/main/java/com/mockdata/zipfit/
 | `DELETE` | `/api/tours/{tourId}` | 투어 종료 (방문자) | TOUR-04 |
 | `POST` | `/api/tours/{tourId}/rejoin` | 방문자 재참여 (3분 안에 돌아오지 않으면 자동 종료) | TOUR-05 |
 | `GET` | `/api/tours/{tourId}/ice-servers` | STUN·TURN 서버와 시간 제한 자격증명 (`expiresAt` 전에 다시 받기) | TOUR-02 |
-| `POST` | `/api/tours/{tourId}/recordings` | 녹화 요청 (방문자) `{ mimeType }` → 연결된 참여자 모두에게 동의를 묻는다. 혼자면 바로 녹화 | TOUR-07 |
-| `POST` | `/api/recordings/{recordingId}/consents` | 녹화 동의·거절 `{ agreed }` (녹화 중에 거절하면 녹화가 멈춤) | TOUR-07 |
-| `POST` | `/api/recordings/{recordingId}/stop` | 녹화 멈춤·요청 취소 (참여자 누구나) | TOUR-07 |
-| `PUT` | `/api/recordings/{recordingId}/chunks/{seq}` | 녹화 조각 올리기 (녹화한 방문자, `application/octet-stream`, 0부터 순서대로, 조각 10MB) → `{ chunkCount, sizeBytes }` | TOUR-07 |
-| `GET` | `/api/workspaces/{workspaceId}/recordings` | 다시 볼 수 있는 녹화 (최신순, 그룹 멤버) | TOUR-08 |
-| `GET` | `/api/recordings/{recordingId}/video` | 영상 (복호화해 이어 보냄, `Cache-Control: no-store`) | TOUR-08 |
-| `DELETE` | `/api/recordings/{recordingId}` | 녹화 삭제 (녹화한 방문자·동의한 참여자·호스트, 녹화 중에는 불가) | TOUR-09 |
+| `POST` | `/api/recordings/{recordingId}/segments` | 녹화 구간 열기 (방문자, 화면이 녹화를 시작할 때마다) `{ mimeType }` → `{ segmentNo }`. 열려 있던 구간은 닫힌다 | TOUR-07 |
+| `PUT` | `/api/recordings/{recordingId}/segments/{segmentNo}/chunks/{seq}` | 녹화 조각 올리기 (그 구간을 연 방문자, `application/octet-stream`, 구간마다 0부터 순서대로, 조각 10MB, 닫힌 뒤 2분까지 받음) → `{ chunkCount, sizeBytes }` | TOUR-07 |
+| `GET` | `/api/workspaces/{workspaceId}/recordings` | 다시 볼 수 있는 녹화 (최신순, 그룹 멤버, 구간 목록 `segments` 포함) | TOUR-08 |
+| `POST` | `/api/recordings/{recordingId}/tickets` | 재생 티켓 (그룹 멤버) → `{ ticket, expiresAt }`. 녹화 1건·받은 회원에 묶이고 30분 동안 여러 번 쓴다 | TOUR-08 |
+| `GET` | `/api/recordings/{recordingId}/segments/{segmentNo}/video?ticket=` | 구간 영상 (로그인 토큰 대신 티켓, `Range` 한 범위면 206, 범위가 틀리면 416, `Cache-Control: no-store`) | TOUR-08 |
+| `DELETE` | `/api/recordings/{recordingId}` | 녹화 삭제 (녹화한 방문자·동의한 참여자·호스트, 녹화 중에는 불가. 조각·구간·동의 기록을 함께 지운다) | TOUR-09 |
 | `WS` | `/ws/signaling?tourId=&token=` | WebRTC 시그널링 | SIG-01~05 |
 | `GET` | `/api/notifications?cursor=&size=&unreadOnly=` | 알림함 (최신순, 2주 보관) → `{ items, nextCursor, hasNext, unreadCount }` | NOTI-02 |
 | `GET` | `/api/notifications/unread-count` | 읽지 않은 개수 | NOTI-02 |
@@ -485,10 +485,10 @@ src/main/java/com/mockdata/zipfit/
 | 클라이언트 → 서버 | `CONNECTION_STATE` | `{ state: CONNECTING \| CONNECTED \| DISCONNECTED }` |
 | 서버 → 다른 참여자 | `PEER_STATE` | `{ userId, state }` ("방문자 연결 끊김" 표시) |
 | 서버 → 다른 참여자 | `PEER_LEFT` | `{ userId }` (그 상대와의 RTCPeerConnection을 정리) |
-| 서버 → 전원 | `RECORDING_UPDATED` | 녹화 응답과 같음 (`status: PENDING_CONSENT \| RECORDING \| COMPLETED \| CANCELLED`, `consents`, `endReason`). 요청·동의·시작·멈춤마다 보낸다 (TOUR-07) |
+| 서버 → 전원 | `RECORDING_UPDATED` | 녹화 응답과 같음 (`status: RECORDING \| COMPLETED`, `consents`, `segments`, `endReason`). 녹화 중에 누가 동의하고 들어올 때와 녹화가 끝날 때(투어 종료, 최대 크기) 보낸다. `PENDING_CONSENT`·`CANCELLED`는 2026-12-06 전 녹화에만 있다 (TOUR-07) |
 | 서버 → 전원 | `TOUR_ENDED` | `{ tourId, reason }` 뒤 4404로 닫힘 |
 
-> 투어 상태(`tour`)에는 진행 중인 녹화가 `recording`으로 붙는다(없으면 null). 녹화 영상은 시그널링 소켓을 거치지 않고 방문자 기기가 녹화 API로 올린다.
+> 투어 상태(`tour`)에는 진행 중인 녹화가 `recording`으로 붙는다(없으면 null). 녹화 합계 상한 때문에 녹화 없이 진행 중이면 `recordingSkipped`가 true다. 녹화 영상은 시그널링 소켓을 거치지 않고 방문자 기기가 녹화 API로 올린다.
 
 ### AI 서버 연동 (`/api/ai/*`)
 
@@ -530,7 +530,7 @@ src/main/java/com/mockdata/zipfit/
 | 시그널링 연결 상태 | `CONNECTION_STATE`만 | 다른 참여자에게 `PEER_STATE`로 알린다 ("방문자 연결 끊김" 표시, SIG-04) |
 | 조건 제안·확정 조건·매물 검색 링크 | 행 없음 | 기능명세서(REC-03, COND-01~03, LINK-01·02)를 보고 경로를 정했다. 노션에 추가 필요 |
 | 보고 있는 Workspace 보고 `VIEWING_WORKSPACE` | 생략 가능 | Workspace 소켓 접속으로 판단하므로 받지 않는다 (API명세서 설명대로 생략) |
-| 투어 녹화 | 행 없음 (NFR-008 "녹화·저장하지 않는다") | 참여자 전원 동의 후 녹화·암호화 저장·30일 자동 삭제 (TOUR-07~09, 2026-11-30 결정). 노션에 추가 필요 |
+| 투어 녹화 | 행 없음 (NFR-008 "녹화·저장하지 않는다") | 투어 시작 때 자동 녹화(참여할 때 동의)·암호화 DB 저장·30일 자동 삭제 (TOUR-07~09, 2026-11-30 결정, 2026-12-06 변경). 노션에 추가 필요 |
 
 ---
 
@@ -566,7 +566,9 @@ spring:
 | `condition` | `UNIQUE (workspace_id)` | Workspace당 확정 조건 1건 (제안) |
 | `push_subscription` | `UNIQUE (user_id, device_id)` | 기기 단위 구독 관리, 무효 구독 자동 정리 |
 | `chat_message` | 작성자 탈퇴 시 `content` NULL 처리 | 회원 탈퇴 시 대화 내용 파기 (NFR-016), 메시지 자체는 유지 |
-| `tour_recording` | `UNIQUE (active_tour_id)`, `expires_at` 인덱스 | 투어당 진행 중인 녹화 1개. 영상은 DB가 아니라 `RECORDING_DIR`에 암호화해 두고 `expires_at`(끝난 뒤 30일)이 지나면 파일과 함께 지운다 (TOUR-07·09) |
+| `tour_recording` | `UNIQUE (active_tour_id)`, `expires_at` 인덱스 | 투어당 진행 중인 녹화 1개. `expires_at`(끝난 뒤 30일)이 지나면 구간·조각·동의 기록과 함께 지운다. 2026-12-06 전 녹화는 영상이 `RECORDING_DIR`에 있고 파일도 함께 지운다 (TOUR-07·09) |
+| `recording_segment` | `UNIQUE (recording_id, segment_no)` | 방문자 화면이 녹화를 새로 시작할 때마다 1행(영상 머리가 새로 생기므로 따로 재생). 녹화자·형식·크기·시각 |
+| `recording_chunk` | `UNIQUE (recording_id, segment_no, seq)` | AES-256-GCM으로 암호화한 조각(`bytea`). 매일 백업에서 내용은 뺀다 |
 | `recording_consent` | `UNIQUE (recording_id, user_id)` | 참여자별 동의·거절·시각·안내 문구 버전 기록. 녹화와 함께 지운다 |
 | `candidate` | 좌표+이름만 저장 (시설 정보 컬럼 없음) | 카카오 API 응답 비저장 원칙 (NFR-013) |
 | `recommendation` | 좌표·장소명·추천 이유만 저장 | 시설 정보는 조회 시마다 재조회 |
@@ -609,8 +611,8 @@ spring:
 
 - 투어 세션은 Workspace 멤버만 입장 가능(참여 시점 검증).
 - 실시간 영상은 **API·시그널링 서버를 거치지 않는다.**
-- 녹화(TOUR-07~09)는 **참여자 전원이 동의**해야 시작하고 동의 기록(회원·시각·안내 문구 버전)을 남긴다. 녹화 중에는 모든 화면에 "녹화 중"을 띄우고, 누구나 멈출 수 있다.
-- 녹화 영상은 방문자 기기가 조각으로 올리고, 서버가 **AES-256-GCM으로 암호화**해 공개되지 않는 폴더에 둔다. **그룹 멤버만** 볼 수 있고, 끝난 뒤 **30일이 지나면 자동으로 지운다.** 녹화한 방문자·동의한 참여자·호스트는 직접 지울 수 있다.
+- 녹화(TOUR-07~09)는 **투어를 시작하면 자동으로 시작**하고, 참여자는 참여할 때 동의한다. 동의 기록(회원·시각·안내 문구 버전)을 남긴다. 녹화 중에는 모든 화면에 "녹화 중"을 띄운다.
+- 녹화 영상은 방문자 기기가 조각으로 올리고, 서버가 **AES-256-GCM으로 암호화**해 DB에 둔다. 영상 주소는 그룹 멤버가 받은 30분짜리 재생 티켓으로만 열린다. **그룹 멤버만** 볼 수 있고, 끝난 뒤 **30일이 지나면 자동으로 지운다.** 녹화한 방문자·동의한 참여자·호스트는 직접 지울 수 있다.
 - 얼굴 블러는 서버 자원이 많이 들어 하지 않는다. 촬영되는 집주인·세입자의 동의는 방문자가 확인하도록 동의 팝업에서 안내한다. (캡스톤 범위라 별도 법률 검토는 하지 않았다. 상용화하면 검토가 필요하다.)
 - TURN은 **시간 제한 자격증명**을 발급하며, 할당은 10분 이상 끊김 없이 갱신되어야 한다.
 

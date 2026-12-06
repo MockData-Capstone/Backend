@@ -19,9 +19,11 @@ chmod 700 "$OUT"
 file="$OUT/zipfit-$(date +%Y%m%d-%H%M).sql.gz"
 
 # pg_dump는 서버에 설치하지 않고 DB와 같은 버전의 postgres 컨테이너로 쓴다. 덤프가 실패하면 파일을 남기지 않는다.
+# 녹화 조각(recording_chunk)은 커서 표 정의만 남기고 내용은 뺀다(TOUR-07). 되살린 녹화는 목록에 있어도 "영상이 없음"이 된다.
 umask 077
 docker run --rm -e PGPASSWORD="$(val DB_PASSWORD)" postgres:18 \
-	pg_dump --no-owner --no-acl "host=$host port=${port:-5432} dbname=$db user=$(val DB_USERNAME) sslmode=require" \
+	pg_dump --no-owner --no-acl --exclude-table-data=recording_chunk \
+	"host=$host port=${port:-5432} dbname=$db user=$(val DB_USERNAME) sslmode=require" \
 	| gzip > "$file.tmp"
 mv "$file.tmp" "$file"
 

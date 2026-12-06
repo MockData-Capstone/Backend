@@ -210,8 +210,9 @@ class TourIntegrationTest extends ScenarioTestSupport {
 		return mockMvc.perform(bearer(post("/api/workspaces/%d/tours".formatted(workspaceId)), token));
 	}
 
+	/** 투어를 시작하면 녹화가 시작되므로 녹화에 동의하고 들어온다 (TOUR-07). */
 	private ResultActions join(String token, Long tourId) throws Exception {
-		return mockMvc.perform(bearer(post("/api/tours/%d/participants".formatted(tourId)), token));
+		return mockMvc.perform(bearer(post("/api/tours/%d/participants?recordingConsent=true".formatted(tourId)), token));
 	}
 
 	private static Long tourIdOf(ResultActions result) throws Exception {

@@ -104,7 +104,9 @@ public enum ErrorCode {
 
 	// TOUR-07~09 투어 녹화
 	RECORDING_NOT_FOUND(HttpStatus.NOT_FOUND, "녹화 영상을 찾을 수 없습니다."),
-	RECORDING_ALREADY_ACTIVE(HttpStatus.CONFLICT, "이미 녹화 중이거나 녹화 동의를 받는 중입니다."),
+	RECORDING_VIDEO_MISSING(HttpStatus.NOT_FOUND, "녹화 기록은 있지만 영상이 남아 있지 않습니다."),
+	RECORDING_TICKET_INVALID(HttpStatus.UNAUTHORIZED, "재생 주소가 만료되었거나 올바르지 않습니다. 다시 재생해 주세요."),
+	RECORDING_RANGE_NOT_SATISFIABLE(HttpStatus.REQUESTED_RANGE_NOT_SATISFIABLE, "요청한 영상 범위가 올바르지 않습니다."),
 	RECORDING_NOT_ACTIVE(HttpStatus.CONFLICT, "진행 중인 녹화가 아닙니다."),
 	RECORDING_CONSENT_REQUIRED(HttpStatus.CONFLICT, "녹화 중인 집보기입니다. 녹화에 동의해야 참여할 수 있습니다."),
 	ONLY_RECORDER_ALLOWED(HttpStatus.FORBIDDEN, "녹화를 시작한 방문자만 영상을 올릴 수 있습니다."),
