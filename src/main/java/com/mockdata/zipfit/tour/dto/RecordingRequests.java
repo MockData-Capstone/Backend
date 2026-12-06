@@ -20,7 +20,17 @@ public final class RecordingRequests {
 	public record Consent(@NotNull Boolean agreed) {
 	}
 
-	/** 조각 업로드 결과 */
+	/** @param mimeType 이 구간을 녹화하는 브라우저 MediaRecorder 형식 (예: video/webm;codecs=vp8,opus) */
+	public record OpenSegment(
+		@NotBlank @Size(max = 100) @Pattern(regexp = "video/(webm|mp4)(;[ a-zA-Z0-9=,.\"-]*)?") String mimeType
+	) {
+	}
+
+	/** 구간 열기 결과. 조각은 이 구간 번호로 0번부터 올린다. */
+	public record SegmentResult(int segmentNo) {
+	}
+
+	/** 조각 업로드 결과 (이 구간의 조각 수·크기) */
 	public record ChunkResult(int chunkCount, long sizeBytes) {
 	}
 }

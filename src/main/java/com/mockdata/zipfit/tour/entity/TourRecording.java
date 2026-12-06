@@ -19,7 +19,8 @@ import lombok.Getter;
 import lombok.NoArgsConstructor;
 
 /**
- * 투어 녹화 (TOUR-07~09). 방문자 기기가 송출하는 영상·음성을 조각으로 올리면 암호화해 저장한다.
+ * 투어 녹화 (TOUR-07~09). 방문자 기기가 송출하는 영상·음성을 구간별 조각으로 올리면 암호화해 DB에 저장한다
+ * (recording_segment, recording_chunk). chunkCount·sizeBytes는 모든 구간의 합이다.
  * 참여자 모두가 동의해야 녹화가 시작되고, 보관 기간이 지나면 동의 기록과 함께 지운다.
  * 투어·Workspace가 지워져도 파일 정리를 먼저 할 수 있게 외래 키 없이 ID만 둔다.
  */
@@ -71,7 +72,7 @@ public class TourRecording {
 	@Column(length = 100)
 	private String mimeType;
 
-	/** 암호화한 조각을 담는 폴더 이름. 서버가 만든 UUID만 쓴다. */
+	/** 암호화 AAD에 넣는 녹화 키(옛 디스크 녹화는 조각 폴더 이름). 서버가 만든 UUID만 쓴다. */
 	@Column(nullable = false, unique = true, length = 36)
 	private String storageKey;
 
@@ -117,12 +118,6 @@ public class TourRecording {
 		return recorderUserId.equals(userId);
 	}
 
-	/** 끝난 직후 잠깐은 마지막 조각을 받는다(방문자 기기가 녹화를 멈추며 남은 조각을 올린다). */
-	public boolean acceptsChunks(Instant now, Duration grace) {
-		return status == RecordingStatus.RECORDING
-			|| (status == RecordingStatus.COMPLETED && endedAt != null && endedAt.plus(grace).isAfter(now));
-	}
-
 	public boolean isPlayable() {
 		return status == RecordingStatus.COMPLETED && chunkCount > 0;
 	}
@@ -130,6 +125,13 @@ public class TourRecording {
 	public void start(Instant now) {
 		this.status = RecordingStatus.RECORDING;
 		this.startedAt = now;
+	}
+
+	/** 첫 구간의 형식만 남긴다. */
+	public void recordFormat(String mimeType) {
+		if (this.mimeType == null) {
+			this.mimeType = mimeType;
+		}
 	}
 
 	public void appendChunk(long bytes) {

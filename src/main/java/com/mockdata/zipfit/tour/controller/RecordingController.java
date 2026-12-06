@@ -4,10 +4,10 @@ import com.mockdata.zipfit.common.dto.ListResponse;
 import com.mockdata.zipfit.common.security.CurrentUser;
 import com.mockdata.zipfit.tour.dto.RecordingRequests;
 import com.mockdata.zipfit.tour.dto.RecordingRequests.ChunkResult;
+import com.mockdata.zipfit.tour.dto.RecordingRequests.SegmentResult;
 import com.mockdata.zipfit.tour.dto.RecordingResponse;
 import com.mockdata.zipfit.tour.service.RecordingService;
-import com.mockdata.zipfit.tour.service.RecordingService.RecordingVideo;
-import com.mockdata.zipfit.tour.service.RecordingVault;
+import com.mockdata.zipfit.tour.service.RecordingService.SegmentVideo;
 import jakarta.servlet.http.HttpServletResponse;
 import jakarta.validation.Valid;
 import java.io.IOException;
@@ -32,7 +32,6 @@ import org.springframework.web.bind.annotation.RestController;
 public class RecordingController {
 
 	private final RecordingService recordingService;
-	private final RecordingVault vault;
 
 	/** TOUR-07 녹화 요청 (방문자). 참여자 모두에게 동의를 묻는다. */
 	@PostMapping("/api/tours/{tourId}/recordings")
@@ -55,11 +54,20 @@ public class RecordingController {
 		return recordingService.stop(recordingId, userId);
 	}
 
-	/** TOUR-07 녹화 조각 올리기 (녹화한 방문자). 본문은 MediaRecorder 조각 그대로(application/octet-stream). */
-	@PutMapping(value = "/api/recordings/{recordingId}/chunks/{seq}", consumes = MediaType.APPLICATION_OCTET_STREAM_VALUE)
-	public ChunkResult appendChunk(@CurrentUser Long userId, @PathVariable Long recordingId, @PathVariable int seq,
-		InputStream body) throws IOException {
-		return recordingService.appendChunk(recordingId, userId, seq, body);
+	/** TOUR-07 녹화 구간 열기 (방문자 화면이 녹화를 시작할 때). 열려 있던 구간은 닫힌다. */
+	@PostMapping("/api/recordings/{recordingId}/segments")
+	@ResponseStatus(HttpStatus.CREATED)
+	public SegmentResult openSegment(@CurrentUser Long userId, @PathVariable Long recordingId,
+		@Valid @RequestBody RecordingRequests.OpenSegment request) {
+		return recordingService.openSegment(recordingId, userId, request.mimeType());
+	}
+
+	/** TOUR-07 녹화 조각 올리기 (그 구간을 녹화하는 사람). 본문은 MediaRecorder 조각 그대로(application/octet-stream). */
+	@PutMapping(value = "/api/recordings/{recordingId}/segments/{segmentNo}/chunks/{seq}",
+		consumes = MediaType.APPLICATION_OCTET_STREAM_VALUE)
+	public ChunkResult appendChunk(@CurrentUser Long userId, @PathVariable Long recordingId, @PathVariable int segmentNo,
+		@PathVariable int seq, InputStream body) throws IOException {
+		return recordingService.appendChunk(recordingId, segmentNo, userId, seq, body);
 	}
 
 	/** TOUR-08 다시 볼 수 있는 녹화 목록 (그룹 멤버) */
@@ -69,17 +77,17 @@ public class RecordingController {
 	}
 
 	/**
-	 * TOUR-08 영상 (그룹 멤버). 저장된 조각을 하나씩 복호화해 응답에 바로 이어 쓰고 캐시하지 않는다.
+	 * TOUR-08 구간 영상 (그룹 멤버). 저장된 조각을 하나씩 복호화해 응답에 바로 이어 쓰고 캐시하지 않는다.
 	 * 비동기 응답(StreamingResponseBody)은 보안 필터를 다시 거쳐 토큰 인증이 빠지므로 요청 스레드에서 쓴다.
 	 */
-	@GetMapping("/api/recordings/{recordingId}/video")
-	public void video(@CurrentUser Long userId, @PathVariable Long recordingId, HttpServletResponse response)
-		throws IOException {
-		RecordingVideo video = recordingService.openVideo(recordingId, userId);
+	@GetMapping("/api/recordings/{recordingId}/segments/{segmentNo}/video")
+	public void video(@CurrentUser Long userId, @PathVariable Long recordingId, @PathVariable int segmentNo,
+		HttpServletResponse response) throws IOException {
+		SegmentVideo video = recordingService.openSegmentVideo(recordingId, segmentNo, userId);
 		response.setContentType(video.mimeType());
-		response.setContentLengthLong(video.sizeBytes());
+		response.setContentLengthLong(video.totalBytes());
 		response.setHeader(HttpHeaders.CACHE_CONTROL, CacheControl.noStore().getHeaderValue());
-		vault.copyTo(video.storageKey(), video.chunkCount(), response.getOutputStream());
+		recordingService.writeRange(video, 0, video.totalBytes() - 1, response.getOutputStream());
 	}
 
 	/** TOUR-09 녹화 삭제 (녹화한 방문자, 동의한 참여자, 호스트) */

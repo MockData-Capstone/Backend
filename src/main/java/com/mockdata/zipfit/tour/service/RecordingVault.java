@@ -1,7 +1,6 @@
 package com.mockdata.zipfit.tour.service;
 
 import java.io.IOException;
-import java.io.OutputStream;
 import java.io.UncheckedIOException;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
@@ -110,28 +109,8 @@ public class RecordingVault {
 		}
 	}
 
-	public void write(String storageKey, int seq, byte[] plain) {
-		byte[] iv = new byte[IV_BYTES];
-		random.nextBytes(iv);
-		byte[] encrypted;
-		try {
-			Cipher cipher = Cipher.getInstance(TRANSFORMATION);
-			cipher.init(Cipher.ENCRYPT_MODE, key, new GCMParameterSpec(TAG_BITS, iv));
-			cipher.updateAAD(aad(storageKey, seq));
-			encrypted = cipher.doFinal(plain);
-		} catch (GeneralSecurityException e) {
-			throw new IllegalStateException("녹화 조각 암호화 실패", e);
-		}
-		Path target = chunkPath(storageKey, seq);
-		try {
-			Files.createDirectories(target.getParent());
-			Files.write(target, ByteBuffer.allocate(iv.length + encrypted.length).put(iv).put(encrypted).array());
-		} catch (IOException e) {
-			throw new UncheckedIOException("녹화 조각 저장 실패: " + target, e);
-		}
-	}
-
-	public byte[] read(String storageKey, int seq) {
+	/** 옛 디스크 조각을 복호화한다. */
+	public byte[] readLegacy(String storageKey, int seq) {
 		Path source = chunkPath(storageKey, seq);
 		try {
 			byte[] stored = Files.readAllBytes(source);
@@ -144,14 +123,6 @@ public class RecordingVault {
 		} catch (GeneralSecurityException e) {
 			throw new IllegalStateException("녹화 조각 복호화 실패: " + source, e);
 		}
-	}
-
-	/** 조각을 순서대로 복호화해 이어 붙여 내보낸다. 한 번에 조각 하나만 메모리에 둔다. */
-	public void copyTo(String storageKey, int chunkCount, OutputStream out) throws IOException {
-		for (int seq = 0; seq < chunkCount; seq++) {
-			out.write(read(storageKey, seq));
-		}
-		out.flush();
 	}
 
 	public void deleteAll(String storageKey) {
