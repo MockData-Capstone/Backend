@@ -94,8 +94,6 @@ public enum ErrorCode {
 	ALREADY_SUBMITTED(HttpStatus.CONFLICT, "이번 라운드에 이미 냈습니다."),
 
 	// TOUR 실시간 투어
-	NOT_SELECTED_VISITOR(HttpStatus.FORBIDDEN, "가장 최근 미니게임으로 선정된 방문자만 투어를 시작할 수 있습니다."),
-	TOUR_ALREADY_HELD(HttpStatus.CONFLICT, "이 미니게임 결과로는 이미 투어를 했습니다. 미니게임으로 방문자를 다시 정해주세요."),
 	TOUR_IN_PROGRESS(HttpStatus.CONFLICT, "진행 중인 투어가 있습니다."),
 	TOUR_NOT_FOUND(HttpStatus.NOT_FOUND, "투어를 찾을 수 없습니다."),
 	TOUR_NOT_IN_PROGRESS(HttpStatus.CONFLICT, "이미 종료된 투어입니다."),

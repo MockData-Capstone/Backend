@@ -24,7 +24,7 @@ public class TourController {
 
 	private final TourService tourService;
 
-	/** TOUR-01 실시간 투어 시작 (가장 최근 미니게임의 방문자) */
+	/** TOUR-01·10 실시간 투어 시작 (그룹 멤버 누구나, 시작한 멤버가 방문자) */
 	@PostMapping("/api/workspaces/{workspaceId}/tours")
 	@ResponseStatus(HttpStatus.CREATED)
 	public TourJoinResponse start(@CurrentUser Long userId, @PathVariable Long workspaceId) {

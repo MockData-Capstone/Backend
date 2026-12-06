@@ -71,9 +71,8 @@ public class TourSession {
 
 	private Instant endedAt;
 
-	public TourSession(Workspace workspace, Long gameId, Long visitorUserId, String visitorNickname) {
+	public TourSession(Workspace workspace, Long visitorUserId, String visitorNickname) {
 		this.workspace = workspace;
-		this.gameId = gameId;
 		this.visitorUserId = visitorUserId;
 		this.visitorNickname = visitorNickname;
 		this.status = TourStatus.IN_PROGRESS;

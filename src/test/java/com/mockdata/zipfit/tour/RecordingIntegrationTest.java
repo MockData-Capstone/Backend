@@ -68,14 +68,6 @@ class RecordingIntegrationTest extends ScenarioTestSupport {
 		workspaceId = createWorkspace(host, "녹화방");
 		guest = joinMember(host, workspaceId, "guest@zipfit.com", "손님");
 		third = joinMember(host, workspaceId, "third@zipfit.com", "셋째");
-		Long guestId = userIdOf("guest@zipfit.com");
-		String game = mockMvc.perform(json(bearer(post("/api/workspaces/%d/minigames".formatted(workspaceId)), host),
-				"{\"type\":\"ROCK_PAPER_SCISSORS\",\"participantUserIds\":[%d,%d],\"visitorRule\":\"WINNER\"}"
-					.formatted(userIdOf("host@zipfit.com"), guestId)))
-			.andReturn().getResponse().getContentAsString();
-		Long gameId = ((Number) JsonPath.read(game, "$.gameId")).longValue();
-		choose(host, gameId, "ROCK");
-		choose(guest, gameId, "PAPER");
 		String tour = mockMvc.perform(bearer(post("/api/workspaces/%d/tours".formatted(workspaceId)), guest))
 			.andExpect(status().isCreated())
 			.andReturn().getResponse().getContentAsString();
@@ -285,11 +277,6 @@ class RecordingIntegrationTest extends ScenarioTestSupport {
 
 	private ResultActions join(String token) throws Exception {
 		return mockMvc.perform(bearer(post("/api/tours/%d/participants".formatted(tourId)), token));
-	}
-
-	private ResultActions choose(String token, Long gameId, String hand) throws Exception {
-		return mockMvc.perform(json(bearer(post("/api/minigames/%d/rounds/1/choices".formatted(gameId)), token),
-			"{\"choice\":\"%s\"}".formatted(hand)));
 	}
 
 	private static Long idOf(ResultActions result) throws Exception {

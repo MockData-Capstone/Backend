@@ -4,8 +4,6 @@ import com.mockdata.zipfit.common.event.WorkspaceDeletingEvent;
 import com.mockdata.zipfit.common.event.WorkspaceEvent;
 import com.mockdata.zipfit.common.exception.BusinessException;
 import com.mockdata.zipfit.common.exception.ErrorCode;
-import com.mockdata.zipfit.minigame.entity.MiniGame;
-import com.mockdata.zipfit.minigame.service.MiniGameService;
 import com.mockdata.zipfit.tour.dto.IceServersResponse;
 import com.mockdata.zipfit.tour.dto.TourHistoryResponse;
 import com.mockdata.zipfit.tour.dto.TourJoinResponse;
@@ -47,7 +45,6 @@ public class TourService {
 
 	private final TourSessionRepository tourRepository;
 	private final TourParticipantRepository participantRepository;
-	private final MiniGameService gameService;
 	private final WorkspaceAccess workspaceAccess;
 	private final IceServerIssuer iceServerIssuer;
 	private final RecordingService recordingService;
@@ -58,7 +55,6 @@ public class TourService {
 	public TourService(
 		TourSessionRepository tourRepository,
 		TourParticipantRepository participantRepository,
-		MiniGameService gameService,
 		WorkspaceAccess workspaceAccess,
 		IceServerIssuer iceServerIssuer,
 		RecordingService recordingService,
@@ -68,7 +64,6 @@ public class TourService {
 	) {
 		this.tourRepository = tourRepository;
 		this.participantRepository = participantRepository;
-		this.gameService = gameService;
 		this.workspaceAccess = workspaceAccess;
 		this.iceServerIssuer = iceServerIssuer;
 		this.recordingService = recordingService;
@@ -78,25 +73,19 @@ public class TourService {
 	}
 
 	/**
-	 * TOUR-01 가장 최근에 확정된 미니게임의 방문자만 시작할 수 있다. 진행 중인 투어는 Workspace당 1개다(제안).
-	 * 시작하면 멤버에게 알린다.
+	 * TOUR-01·10 그룹 멤버면 누구나 시작하고, 시작한 멤버가 방문자다. 진행 중인 투어는 Workspace당 1개이고,
+	 * 끝난 뒤에는 다시 시작할 수 있다. 시작하면 멤버에게 알린다.
 	 */
 	@Transactional
 	public TourJoinResponse start(Long workspaceId, Long userId) {
 		WorkspaceMember member = workspaceAccess.requireMember(workspaceId, userId);
-		MiniGame game = gameService.findLatestFinished(workspaceId)
-			.filter(g -> userId.equals(g.getVisitorUserId()))
-			.orElseThrow(() -> new BusinessException(ErrorCode.NOT_SELECTED_VISITOR));
 		if (tourRepository.findFirstByWorkspaceIdAndStatus(workspaceId, TourStatus.IN_PROGRESS).isPresent()) {
 			throw new BusinessException(ErrorCode.TOUR_IN_PROGRESS);
-		}
-		if (tourRepository.existsByGameId(game.getId())) {
-			throw new BusinessException(ErrorCode.TOUR_ALREADY_HELD);
 		}
 		TourSession tour;
 		try {
 			tour = tourRepository.saveAndFlush(
-				new TourSession(member.getWorkspace(), game.getId(), userId, member.getUser().getNickname()));
+				new TourSession(member.getWorkspace(), userId, member.getUser().getNickname()));
 		} catch (DataIntegrityViolationException e) {
 			throw new BusinessException(ErrorCode.TOUR_IN_PROGRESS);
 		}
