@@ -16,11 +16,13 @@ import com.jayway.jsonpath.JsonPath;
 import com.mockdata.zipfit.chat.socket.WorkspaceSessionRegistry;
 import com.mockdata.zipfit.common.exception.ErrorCode;
 import com.mockdata.zipfit.support.ScenarioTestSupport;
+import com.mockdata.zipfit.tour.entity.TourEnums.ConnectionState;
 import com.mockdata.zipfit.tour.repository.RecordingSegmentRepository;
 import com.mockdata.zipfit.tour.repository.TourRecordingRepository;
 import com.mockdata.zipfit.tour.service.RecordingService;
 import com.mockdata.zipfit.tour.service.RecordingTicketService;
 import com.mockdata.zipfit.tour.service.RecordingVault;
+import com.mockdata.zipfit.tour.service.TourService;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -63,6 +65,8 @@ class RecordingIntegrationTest extends ScenarioTestSupport {
 	RecordingTicketService ticketService;
 	@Autowired
 	JdbcTemplate jdbcTemplate;
+	@Autowired
+	TourService tourService;
 
 	String host;
 	String guest;
@@ -277,6 +281,39 @@ class RecordingIntegrationTest extends ScenarioTestSupport {
 	}
 
 	@Test
+	@DisplayName("TOUR-11 호스트를 넘기면 넘긴 사람의 구간이 닫히고(늦은 조각은 받음) 새 호스트 기기가 다음 구간을 녹화해 이어 본다")
+	void handoffContinuesRecording() throws Exception {
+		joinWithConsent(host);
+		Long hostId = userIdOf("host@zipfit.com");
+		openSegment(guest, recordingId);
+		uploadChunk(guest, recordingId, 0, 0, "ab");
+
+		handOff(guest, hostId, host);
+		assertThat(segmentRepository.findByRecordingIdAndSegmentNo(recordingId, 0).orElseThrow().getEndedAt()).isNotNull();
+		// 넘긴 사람 기기에 남아 있던 조각은 받고, 넘긴 사람은 새 구간을 열 수 없다.
+		uploadChunk(guest, recordingId, 0, 1, "cd").andExpect(status().isOk());
+		openSegment(guest, recordingId)
+			.andExpect(status().isForbidden())
+			.andExpect(jsonPath("$.code").value(ErrorCode.ONLY_VISITOR_ALLOWED.name()));
+
+		openSegment(host, recordingId).andExpect(jsonPath("$.segmentNo").value(1));
+		uploadChunk(host, recordingId, 1, 0, "XY").andExpect(status().isOk());
+		uploadChunk(guest, recordingId, 1, 1, "zz")
+			.andExpect(status().isForbidden())
+			.andExpect(jsonPath("$.code").value(ErrorCode.ONLY_RECORDER_ALLOWED.name()));
+
+		mockMvc.perform(bearer(delete("/api/tours/" + tourId), host)).andExpect(status().isNoContent());
+		mockMvc.perform(bearer(get("/api/workspaces/%d/recordings".formatted(workspaceId)), third))
+			.andExpect(jsonPath("$.items[0].recorder.nickname").value("손님"))
+			.andExpect(jsonPath("$.items[0].segments[0].recorder.nickname").value("손님"))
+			.andExpect(jsonPath("$.items[0].segments[0].sizeBytes").value(4))
+			.andExpect(jsonPath("$.items[0].segments[1].recorder.nickname").value("호스트"))
+			.andExpect(jsonPath("$.items[0].segments[1].sizeBytes").value(2));
+		video(third, recordingId, 0).andExpect(content().string("abcd"));
+		video(third, recordingId, 1).andExpect(content().string("XY"));
+	}
+
+	@Test
 	@DisplayName("TOUR-08 백업 파일로 되살려 조각 내용이 없는 녹화는 '영상이 없음' 오류를 보낸다")
 	void missingChunks() throws Exception {
 		Long clip = recordedClip();
@@ -403,10 +440,15 @@ class RecordingIntegrationTest extends ScenarioTestSupport {
 	void withdrawalDeletesRecordings() throws Exception {
 		Long first = recordedClip();
 		startTour(guest);
-		Long second = recordedClip();
-		// 호스트를 넘겨 셋째가 녹화한 구간이 있는 경우 (PR 7 전이라 DB에서 녹화자를 바꿔 만든다)
-		jdbcTemplate.update("update recording_segment set recorder_user_id = ? where recording_id = ?",
-			userIdOf("third@zipfit.com"), second);
+		Long second = recordingId;
+		// 호스트를 넘겨받은 셋째가 녹화한 구간이 있는 경우 (TOUR-11)
+		joinWithConsent(third);
+		openSegment(guest, second);
+		uploadChunk(guest, second, 0, 0, "clip");
+		handOff(guest, userIdOf("third@zipfit.com"), third);
+		openSegment(third, second);
+		uploadChunk(third, second, 1, 0, "clip");
+		mockMvc.perform(bearer(delete("/api/tours/" + tourId), third)).andExpect(status().isNoContent());
 
 		mockMvc.perform(bearer(delete("/api/users/me"), third)).andExpect(status().isNoContent());
 		assertThat(recordingRepository.findById(second)).isEmpty();
@@ -496,6 +538,15 @@ class RecordingIntegrationTest extends ScenarioTestSupport {
 	private void joinWithConsent(String token) throws Exception {
 		mockMvc.perform(bearer(post("/api/tours/%d/participants?recordingConsent=true".formatted(tourId)), token))
 			.andExpect(status().isCreated());
+	}
+
+	/** 지금 호스트(from)가 참여자(target)에게 호스트를 넘기고 target이 수락한다 (TOUR-11). 대상은 연결된 상태여야 한다. */
+	private void handOff(String from, Long targetUserId, String target) throws Exception {
+		tourService.reportConnectionState(tourId, targetUserId, ConnectionState.CONNECTED);
+		mockMvc.perform(json(bearer(post("/api/tours/%d/host-handoff".formatted(tourId)), from),
+			"{\"targetUserId\":%d}".formatted(targetUserId))).andExpect(status().isCreated());
+		mockMvc.perform(bearer(post("/api/tours/%d/host-handoff/accept".formatted(tourId)), target))
+			.andExpect(status().isOk());
 	}
 
 	private void closeSegmentAgo(Long id, int segmentNo, Duration ago) {

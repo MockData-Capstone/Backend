@@ -50,7 +50,8 @@ import org.springframework.util.unit.DataSize;
  *   <li>투어를 시작하면 녹화를 만든다(RECORDING). 시작한 사람은 시작 버튼의 안내로 동의한다.
  *       녹화는 투어가 끝날 때까지 이어지고 중간에 멈추거나 동의를 철회하지 않는다.</li>
  *   <li>녹화 중에 들어오거나 다시 들어오는 사람은 참여할 때 동의해야 한다(참여=동의).</li>
- *   <li>방문자 화면이 녹화를 시작할 때 구간을 열고, 구간마다 조각을 0번부터 올린다. 화면을 새로 열면 다음 구간을 연다.</li>
+ *   <li>지금 호스트 화면이 녹화를 시작할 때 구간을 열고, 구간마다 조각을 0번부터 올린다. 화면을 새로 열거나
+ *       호스트를 넘기면(TOUR-11) 다음 구간을 연다.</li>
  *   <li>조각은 암호화해 DB에 저장하고({@link RecordingVault}, recording_chunk) 그룹 멤버만 구간 단위로 본다.
  *       보관 기간(기본 30일)이 지나면 지운다.</li>
  * </ol>
@@ -131,15 +132,15 @@ public class RecordingService {
 	}
 
 	/**
-	 * TOUR-07 방문자 화면이 녹화를 시작할 때 구간을 연다. 열려 있던 구간은 닫는다(화면을 새로 연 경우).
-	 * 닫힌 구간도 잠깐은 늦게 온 조각을 받는다. 첫 구간의 형식을 녹화에도 남긴다.
+	 * TOUR-07 지금 호스트 화면이 녹화를 시작할 때 구간을 연다. 열려 있던 구간은 닫는다(화면을 새로 연 경우).
+	 * 닫힌 구간도 잠깐은 늦게 온 조각을 받는다. 첫 구간의 형식을 녹화에도 남긴다. 구간에는 녹화하는 호스트의 닉네임을 남긴다.
 	 */
 	@Transactional
 	public SegmentResult openSegment(Long recordingId, Long userId, String mimeType) {
 		Long tourId = recordingRepository.findTourIdById(recordingId)
 			.orElseThrow(() -> new BusinessException(ErrorCode.RECORDING_NOT_FOUND));
 		TourSession tour = lockInProgressTour(tourId, userId);
-		if (!tour.isVisitor(userId)) {
+		if (!tour.isHost(userId)) {
 			throw new BusinessException(ErrorCode.ONLY_VISITOR_ALLOWED);
 		}
 		TourRecording recording = recordingRepository.findForUpdate(recordingId)
@@ -149,7 +150,7 @@ public class RecordingService {
 		Optional<RecordingSegment> last = segmentRepository.findFirstByRecordingIdOrderBySegmentNoDesc(recordingId);
 		last.ifPresent(segment -> segment.close(now));
 		int segmentNo = last.map(segment -> segment.getSegmentNo() + 1).orElse(0);
-		segmentRepository.save(new RecordingSegment(recordingId, segmentNo, userId, tour.getVisitorNickname(), mimeType, now));
+		segmentRepository.save(new RecordingSegment(recordingId, segmentNo, userId, tour.currentHostNickname(), mimeType, now));
 		recording.recordFormat(mimeType);
 		return new SegmentResult(segmentNo);
 	}
@@ -302,7 +303,7 @@ public class RecordingService {
 		return vault.decrypt(video.storageKey(), video.segmentNo(), seq, stored);
 	}
 
-	/** TOUR-09 녹화한 방문자, 녹화에 동의한 참여자, 호스트가 지운다. 끝나기 전에는 지울 수 없다(먼저 멈춘다). */
+	/** TOUR-09 녹화를 시작한 집보기 호스트, 녹화에 동의한 참여자, 그룹 호스트가 지운다. 끝나기 전에는 지울 수 없다(먼저 멈춘다). */
 	@Transactional
 	public void delete(Long recordingId, Long userId) {
 		TourRecording recording = recordingRepository.findForUpdate(recordingId)
@@ -327,6 +328,17 @@ public class RecordingService {
 			.toList();
 		deleteAll(expired);
 		return expired.size();
+	}
+
+	/**
+	 * TOUR-11 호스트를 넘기면 넘긴 사람의 열린 구간을 닫는다. 투어 행을 잠근 상태에서 부른다.
+	 * 다음 구간은 새 호스트 기기가 녹화를 시작하며 연다. 닫힌 구간도 잠깐은 넘긴 사람 기기의 늦은 조각을 받는다.
+	 */
+	@Transactional
+	public void closeOpenSegment(Long tourId, Instant now) {
+		recordingRepository.findActiveForUpdate(tourId).ifPresent(recording ->
+			segmentRepository.findFirstByRecordingIdOrderBySegmentNoDesc(recording.getId())
+				.ifPresent(segment -> segment.close(now)));
 	}
 
 	/** TOUR-03 저장 공간이 모자라 녹화 없이 시작한 투어인지 (이 투어의 녹화 행이 없음) */
