@@ -59,8 +59,13 @@ public class NotificationTrigger {
 				}
 				case TourService.TOUR_STARTED -> {
 					TourResponse tour = (TourResponse) event.data();
-					notify(event, NotificationType.TOUR_STARTED, tour.visitor().userId(),
-						count -> "%s님이 실시간 투어를 시작했습니다.".formatted(tour.visitor().nickname()), tour.tourId(), false);
+					String nickname = tour.visitor().nickname();
+					// 볼 후보지를 골라 시작했으면 어느 집을 보는지 함께 알린다 (TOUR-10).
+					String startedMessage = tour.candidate() == null
+						? "%s님이 실시간 투어를 시작했습니다.".formatted(nickname)
+						: "%s님이 '%s' 실시간 투어를 시작했습니다.".formatted(nickname, tour.candidate().name());
+					notify(event, NotificationType.TOUR_STARTED, tour.visitor().userId(), count -> startedMessage, tour.tourId(),
+						false);
 				}
 				default -> {
 				}

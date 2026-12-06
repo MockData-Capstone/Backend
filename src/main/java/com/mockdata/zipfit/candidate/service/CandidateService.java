@@ -148,6 +148,14 @@ public class CandidateService implements CandidateLookup {
 		return candidateRepository.findAllByWorkspaceIdOrderByIdAsc(workspaceId);
 	}
 
+	/** 투어(TOUR-10)에서 고른 볼 후보지. 다른 Workspace의 후보지거나 없으면 404다. 접근 확인은 호출한 쪽에서 한다. */
+	@Transactional(readOnly = true)
+	public Candidate findInWorkspace(Long workspaceId, Long candidateId) {
+		return candidateRepository.findById(candidateId)
+			.filter(candidate -> candidate.getWorkspace().getId().equals(workspaceId))
+			.orElseThrow(() -> new BusinessException(ErrorCode.CANDIDATE_NOT_FOUND));
+	}
+
 	/** 투표(VOTE-01~03)에서 쓰는 후보지. 없으면 404, 멤버가 아니면 403이다. */
 	@Transactional(readOnly = true)
 	public Candidate findMemberCandidate(Long candidateId, Long userId) {

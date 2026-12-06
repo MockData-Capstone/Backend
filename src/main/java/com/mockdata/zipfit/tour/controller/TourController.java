@@ -4,15 +4,18 @@ import com.mockdata.zipfit.common.dto.ListResponse;
 import com.mockdata.zipfit.common.security.CurrentUser;
 import com.mockdata.zipfit.tour.dto.CurrentTourResponse;
 import com.mockdata.zipfit.tour.dto.IceServersResponse;
+import com.mockdata.zipfit.tour.dto.StartTourRequest;
 import com.mockdata.zipfit.tour.dto.TourHistoryResponse;
 import com.mockdata.zipfit.tour.dto.TourJoinResponse;
 import com.mockdata.zipfit.tour.service.TourService;
+import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
@@ -24,11 +27,12 @@ public class TourController {
 
 	private final TourService tourService;
 
-	/** TOUR-01 실시간 투어 시작 (가장 최근 미니게임의 방문자) */
+	/** TOUR-01·10 실시간 투어 시작 (그룹 멤버 누구나, 시작한 멤버가 방문자). 본문은 선택이다. */
 	@PostMapping("/api/workspaces/{workspaceId}/tours")
 	@ResponseStatus(HttpStatus.CREATED)
-	public TourJoinResponse start(@CurrentUser Long userId, @PathVariable Long workspaceId) {
-		return tourService.start(workspaceId, userId);
+	public TourJoinResponse start(@CurrentUser Long userId, @PathVariable Long workspaceId,
+		@Valid @RequestBody(required = false) StartTourRequest request) {
+		return tourService.start(workspaceId, userId, request == null ? null : request.candidateId());
 	}
 
 	/** TOUR-03 투어 상태·참여자 (진행 중인 투어가 없으면 tour: null) */
