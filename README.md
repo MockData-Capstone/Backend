@@ -472,6 +472,7 @@ src/main/java/com/mockdata/zipfit/
 
 - 알림 유형(`type`)과 이동할 화면: `MEMBER_JOINED` 멤버 목록, `NEW_MESSAGE` 채팅, `ANALYSIS_COMPLETED` 추천 위치, `VOTE_NEEDED` 후보지(`targetId`), `TOUR_STARTED` 투어(`targetId`).
 - 새 메시지 알림은 Workspace별로 읽지 않은 1건에 묶이고 `count`가 늘어난다. Workspace 소켓에 접속해 그 화면을 보고 있으면 오지 않는다.
+- 새 메시지 알림의 웹 푸시만 묶어 보낸다 (`ChatNotificationScheduler`). 그룹 대화가 2분 조용해지거나 첫 대기 뒤 10분이 지나면 1번, 같은 회원·같은 그룹에는 5분에 최대 1번이다. 그 사이 그룹 화면을 열었거나 알림을 읽었으면 보내지 않는다. 시간 값은 `notification.chat.*` 설정이다.
 
 **시그널링 소켓 메시지** (`/ws/signaling`) — 투어 시작·참여 응답의 `signalingPath`에 `&token=`을 붙여 접속한다.
 
