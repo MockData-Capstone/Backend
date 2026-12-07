@@ -52,7 +52,7 @@ public class TourSession {
 	@Column(length = Candidate.NAME_MAX_LENGTH)
 	private String candidateName;
 
-	@Column(nullable = false)
+	// 회원이 탈퇴하면 비워진다(DB ON DELETE SET NULL). 그때의 닉네임은 그대로 남는다.
 	private Long visitorUserId;
 
 	@Column(nullable = false, length = 20)
@@ -113,8 +113,9 @@ public class TourSession {
 		return hostUserId == null ? visitorNickname : hostNickname;
 	}
 
+	/** 진행자가 탈퇴해 비워진 지난 투어도 있으므로(V2 ON DELETE SET NULL) 비교는 null에 안전하게 한다. */
 	public boolean isHost(Long userId) {
-		return currentHostUserId().equals(userId);
+		return userId != null && userId.equals(currentHostUserId());
 	}
 
 	public void hostDisconnected(Instant now) {

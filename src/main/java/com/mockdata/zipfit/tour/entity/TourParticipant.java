@@ -34,7 +34,8 @@ public class TourParticipant {
 	@JoinColumn(name = "tour_id", nullable = false)
 	private TourSession tour;
 
-	@Column(name = "user_id", nullable = false)
+	// 회원이 탈퇴하면 비워진다(DB ON DELETE SET NULL). 그때의 닉네임은 그대로 남는다.
+	@Column(name = "user_id")
 	private Long userId;
 
 	@Column(nullable = false, length = 20)
