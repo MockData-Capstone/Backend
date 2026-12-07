@@ -153,7 +153,7 @@ class TourChatIntegrationTest extends ScenarioTestSupport {
 	}
 
 	@Test
-	@DisplayName("B7 AI 분석에 집보기 대화도 넣고, 앞에 [집보기 · 후보지 이름]을 붙인다 (후보지 없이 시작했으면 [집보기])")
+	@DisplayName("B7 AI 분석에 집보기 대화도 넣고, 앞에 [집보기]를 붙인다 (후보지 이름은 넣지 않는다)")
 	void analysisIncludesTourMessages() throws Exception {
 		String candidateName = jdbcTemplate.queryForObject("select name from candidate where id = ?", String.class, candidateId);
 		chatService.send(scenario.workspaceId(), guestId, "t-1", "여기 월세 55래", tourId);
@@ -168,7 +168,8 @@ class TourChatIntegrationTest extends ScenarioTestSupport {
 		verify(aiClient, timeout(5000).times(2)).recommend(request.capture());
 
 		List<String> contents = request.getValue().messages().stream().map(AiRecommendationRequest.Message::content).toList();
-		assertThat(contents).endsWith("[집보기 · " + candidateName + "] 여기 월세 55래", "좋아 보인다", "[집보기] 역에서 걸어서 7분");
+		assertThat(contents).endsWith("[집보기] 여기 월세 55래", "좋아 보인다", "[집보기] 역에서 걸어서 7분");
+		assertThat(contents).noneMatch(content -> content.contains(candidateName));
 		assertThat(request.getValue().messages().stream().map(AiRecommendationRequest.Message::speaker).toList())
 			.doesNotContain("손님", "셋째");
 	}
