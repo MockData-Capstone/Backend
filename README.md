@@ -234,6 +234,7 @@ java -jar build/libs/*.jar
 | `RECORDING_DIR` | 2026-12-06 전에 디스크에 저장한 투어 녹화(암호화한 조각)를 읽는 폴더. 새 녹화는 DB에 저장한다. `/uploads`처럼 공개로 서빙하지 않는다 | `recordings` (기본값) | ⬜ (TOUR-07) |
 | `RECORDING_ENCRYPTION_KEY` | 녹화 암호화 키 (Base64 32바이트, `openssl rand -base64 32`). 비우면 `JWT_SECRET`에서 만든다(개발용). 바꾸면 기존 녹화를 열 수 없다 | - | ✅ (배포, TOUR-07) |
 | `RECORDING_RETENTION` | 녹화 보관 기간 (Duration). 동의 팝업에 그대로 보인다 | `30d` (기본값) | ⬜ (TOUR-09) |
+| `WITHDRAWN_RETENTION` | 탈퇴한 회원의 최소 정보(이메일·로그인 방식·가입일·탈퇴일) 보관 기간 (Duration). 개인정보 처리방침과 같아야 한다 | `365d` (기본값) | ⬜ (AUTH-06) |
 | `RECORDING_MAX_SIZE` | 녹화 1개 최대 크기, 모든 구간 합계 (넘으면 녹화를 끝낸다) | `4GB` (기본값, 4GiB) | ⬜ (TOUR-07) |
 | `RECORDING_TOTAL_LIMIT` | 남아 있는 녹화 전체 크기 상한. 넘으면 새 투어는 녹화 없이 시작한다(`recordingSkipped: true`). 최악은 이 값 + 녹화 1개 최대 크기 | `10GB` (기본값, 10GiB) | ⬜ (TOUR-07) |
 | `AI_BASE_URL` | AI 서버 주소. 비우면 `FakeAiClient` 가짜 응답 | - | ⬜ (REC, LOC-01·02) |
@@ -365,7 +366,7 @@ src/main/java/com/mockdata/zipfit/
 | `PATCH` | `/api/users/me` | 내 정보 수정: `nickname`, `currentPassword` + `newPassword` 중 보낸 것만 | AUTH-05 |
 | `PATCH` | `/api/users/me/profile-image` | 프로필 이미지 변경 (multipart `image`, jpg·png·webp 5MB). `image`를 비우면 기본 이미지 | AUTH-05 |
 | `POST` | `/api/users/me/social/{kakao\|google}` | 내 정보 화면에서 소셜 계정 연동 (인가 코드 + 비밀번호) | AUTH-08 |
-| `DELETE` | `/api/users/me` | 회원 탈퇴 (다른 멤버가 있는 Workspace의 호스트면 409) | AUTH-06 |
+| `DELETE` | `/api/users/me` | 회원 탈퇴 (다른 멤버가 있는 Workspace의 호스트면 409). 이메일·로그인 방식·가입일·탈퇴일만 1년 보관 | AUTH-06 |
 | `POST` | `/api/workspaces` | Workspace 생성 (이름 30자, 설명 200자) | WS-01 |
 | `GET` | `/api/workspaces` | 내 Workspace 목록 (최근 활동순) | WS-02 |
 | `GET` | `/api/workspaces/{workspaceId}` | Workspace 상세 (`myRole` 포함) | WS-02 |
@@ -587,8 +588,11 @@ src/main/java/com/mockdata/zipfit/
 | `candidate` | 좌표+이름만 저장 (시설 정보 컬럼 없음) | 카카오 API 응답 비저장 원칙 (NFR-013) |
 | `recommendation` | 좌표·장소명·추천 이유만 저장 | 시설 정보는 조회 시마다 재조회 |
 | `location_info` | 후보지당 1건. 경사도·차량 진입(골목 폭 `vehicle_width_meters` 포함)·일조·소음 결과만 저장 | AI 서버·공공데이터로 계산한 결과라 저장한다. 카카오 장소 검색 응답 자체는 저장하지 않는다 |
+| `withdrawn_user` | `expires_at` 인덱스, 회원 ID 없음(외래 키 없음) | 탈퇴한 회원의 이메일·로그인 방식·가입일·탈퇴일만 1년 보관하고 지나면 지운다 (AUTH-06, NFR-016). 닉네임·프로필·비밀번호는 남기지 않는다 |
 
 > 비교표(`CMP-01`), 매물 검색 링크(`LINK-01~02`), 시그널링 메시지(`SIG-02`)는 **테이블로 저장하지 않는다.**
+
+**외래 키 (V2)**: 엔티티가 ID 숫자로만 들고 있는 관계에도 외래 키가 있다. 회원 탈퇴 뒤에도 남기는 "누가 했는지" 기록(투어 방문자·진행자, 미니게임 시작한 사람·방문자·참가자·선택, 투어 참가자, 녹화 동의, 조건 마지막 수정자)은 `ON DELETE SET NULL`이라 그때의 닉네임만 남고 회원 ID는 `null`이 된다. 녹화 조각·구간·동의는 녹화를 지우면 함께 지워진다(`CASCADE`). 나머지는 앱이 먼저 지우고 순서가 틀리면 DB가 막는다. 투어의 후보지 ID(`tour_session.candidate_id`)는 시작 때의 기록이라 외래 키를 걸지 않는다.
 
 ---
 
@@ -614,6 +618,7 @@ src/main/java/com/mockdata/zipfit/
 - 가입 시 개인정보 수집·이용 동의를 받고 처리방침을 게시한다.
 - **대화 분석은 자체 서버의 로컬 LLM에서만 처리하며 외부 LLM API로 절대 전송하지 않는다.**
 - 대화 원본은 Workspace 삭제 또는 회원 탈퇴 시 파기한다(탈퇴 시 메시지는 내용만 삭제, 레코드는 유지).
+- 회원 탈퇴 시 계정은 바로 지우고, 문의·분쟁 대응을 위해 이메일·로그인 방식·가입일·탈퇴일만 1년 보관한 뒤 자동으로 지운다(`withdrawn_user`, `WithdrawnUserScheduler`). 보관 기간은 `WITHDRAWN_RETENTION`(기본 `365d`).
 - 현장 촬영 이미지의 얼굴·번호판 블러(비식별) 처리는 하지 않기로 했다 (2026-11-30 결정: 처리에 드는 자원이 커서 제외).
 
 ### 4. API 키 보관 (NFR-013)

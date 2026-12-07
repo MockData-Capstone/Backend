@@ -54,7 +54,7 @@ public class HouseCondition {
 	private Boolean needVehicleAccess;
 
 	/** 마지막으로 수정한 멤버. 탈퇴해도 남도록 ID와 닉네임으로 기록한다. */
-	@Column(nullable = false)
+	// 회원이 탈퇴하면 비워진다(DB ON DELETE SET NULL). 그때의 닉네임은 그대로 남는다.
 	private Long lastModifiedByUserId;
 
 	@Column(nullable = false, length = 20)

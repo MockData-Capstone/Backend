@@ -14,6 +14,7 @@ import com.mockdata.zipfit.common.exception.ErrorCode;
 import com.mockdata.zipfit.common.storage.FileStorage;
 import com.mockdata.zipfit.common.storage.ImageFormat;
 import java.io.IOException;
+import java.time.Instant;
 import java.util.List;
 import lombok.RequiredArgsConstructor;
 import org.springframework.context.ApplicationEventPublisher;
@@ -37,6 +38,7 @@ public class UserService {
 	private final PasswordService passwordService;
 	private final FileStorage fileStorage;
 	private final ApplicationEventPublisher eventPublisher;
+	private final WithdrawnUserService withdrawnUserService;
 
 	@Transactional(readOnly = true)
 	public UserResponse getMe(Long userId) {
@@ -113,12 +115,14 @@ public class UserService {
 	 * 회원 탈퇴. Workspace·채팅 등 다른 도메인은 {@link UserWithdrawingEvent}를 받아 먼저 정리한다.
 	 * 다른 멤버가 있는 Workspace의 호스트면 그때 막히므로, 카카오 연결 끊기 같은 외부 호출보다 먼저 발행한다.
 	 * 그다음 제공자 연결을 끊고(카카오) 인증 토큰·비밀번호 재설정 토큰·소셜 연동·프로필 이미지·회원을 삭제한다.
+	 * 회원을 지우기 전에 이메일·로그인 방식·가입일·탈퇴일만 1년 보관용으로 남긴다(개인정보 처리방침 제3조).
 	 */
 	@Transactional
 	public void withdraw(Long userId) {
 		User user = findUser(userId);
 		eventPublisher.publishEvent(new UserWithdrawingEvent(userId));
 		List<SocialAccount> accounts = socialAccountRepository.findAllByUserId(userId);
+		withdrawnUserService.record(user, accounts, Instant.now());
 		for (SocialAccount account : accounts) {
 			oauthClients.find(account.getProvider()).ifPresent(client -> client.unlink(account.getProviderUserId()));
 		}

@@ -41,6 +41,25 @@ class ConditionIntegrationTest extends ScenarioTestSupport {
 	}
 
 	@Test
+	@DisplayName("AUTH-06 마지막으로 수정한 멤버가 탈퇴해도 조건은 남고, 그때의 닉네임을 보여 주며 회원 ID만 비운다")
+	void lastModifierWithdraws() throws Exception {
+		Scenario s = analyzedWorkspace();
+		String path = "/api/workspaces/%d/condition".formatted(s.workspaceId());
+		mockMvc.perform(json(bearer(post(path), s.guest()), "{\"monthlyRentMax\":60}"))
+			.andExpect(status().isCreated())
+			.andExpect(jsonPath("$.lastModifiedBy.userId").value(userIdOf("guest@zipfit.com")));
+
+		mockMvc.perform(bearer(delete("/api/users/me"), s.guest()))
+			.andExpect(status().isNoContent());
+
+		mockMvc.perform(bearer(get(path), s.host()))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.condition.monthlyRentMax").value(60))
+			.andExpect(jsonPath("$.condition.lastModifiedBy.nickname").value("손님"))
+			.andExpect(jsonPath("$.condition.lastModifiedBy.userId").value((Object) null));
+	}
+
+	@Test
 	@DisplayName("수정은 화면 값 전체로 바꾸고 마지막에 수정한 멤버를 남기며, 최솟값이 최댓값보다 크면 저장하지 않는다")
 	void update() throws Exception {
 		Scenario s = analyzedWorkspace();

@@ -58,7 +58,7 @@ public class MiniGame {
 	@Column(unique = true)
 	private Long inProgressWorkspaceId;
 
-	@Column(nullable = false)
+	// 회원이 탈퇴하면 비워진다(DB ON DELETE SET NULL). 그때의 닉네임은 그대로 남는다.
 	private Long startedByUserId;
 
 	@Column(nullable = false, length = 20)
