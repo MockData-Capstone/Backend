@@ -543,4 +543,4 @@ ZIPFIT은 집을 구하는 친구·룸메이트 그룹이 하나의 Workspace에
 
 ---
 
-<sub>이 문서는 [Notion ZIPFIT PRD](https://app.notion.com/p/3ffb90513fa081478a30fd5e21aa6743)(v1.0, 2026-12-03)를 미러링한 것이며, v1.1(2026-12-04)은 Notion에 아직 반영하지 않았습니다. 변경 시 Notion 원본을 함께 수정해 주세요.</sub>
+<sub>이 문서는 [Notion ZIPFIT PRD](https://app.notion.com/p/3ffb90513fa081478a30fd5e21aa6743)를 미러링한 것입니다. 2026-12-07에 이 파일의 v1.2를 Notion에 반영했습니다. 변경 시 Notion 원본을 함께 수정해 주세요.</sub>
