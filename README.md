@@ -112,7 +112,7 @@ flowchart TD
 | **Language / Build** | Java 21, Gradle (Groovy DSL), Lombok |
 | **Framework** | Spring Boot 4.1.1 (Web MVC, WebSocket, Validation, Mail) |
 | **인증** | Spring Security, BCrypt, JWT (jjwt 0.12, 접근 토큰 30분 + 재발급 토큰 14일 httpOnly 쿠키), 카카오·구글 OAuth 2.0 |
-| **DB** | Spring Data JPA + PostgreSQL (배포: AWS RDS 서울, 개발: 로컬 PostgreSQL). 혼자 빠르게 돌릴 때는 H2(PostgreSQL 모드)도 된다 |
+| **DB** | Spring Data JPA + PostgreSQL (배포: AWS RDS 서울, 개발: 로컬 PostgreSQL), 구조는 Flyway 마이그레이션. 혼자 빠르게 돌릴 때는 H2(PostgreSQL 모드)도 된다 |
 | **실시간** | 순수 WebSocket 3종 (`/ws/workspaces`, `/ws/signaling`, `/ws/notifications`). STOMP는 쓰지 않는다 |
 | **WebRTC** | 브라우저 내장 WebRTC + STUN(구글 공개) + TURN(coturn, 시간 제한 자격증명) |
 | **외부 연동** | 카카오 로컬 장소 검색(소음 추정), 브이월드 GIS건물통합정보(일조 추정), Gmail SMTP(비밀번호 재설정 메일) |
@@ -124,7 +124,6 @@ flowchart TD
 
 | 계층 | 기술 | 지금 상태 |
 |---|---|---|
-| **마이그레이션** | Flyway | 미도입. `ddl-auto=update`로 테이블을 만든다 |
 | **공간 데이터** | PostGIS | 미도입. `latitude`/`longitude` 컬럼에 저장한다 |
 | **파일 저장** | S3 | 미도입. 프로필 이미지는 서버 디스크(Docker 볼륨)에 저장한다 |
 | **웹 푸시** | Web Push (VAPID) | 구독 저장까지만. 실제 발송은 로그만 남긴다 (NOTI-04/05, P2) |
@@ -172,7 +171,8 @@ docker run -d --name zipfit-db \
 
 # 3. 비밀값 설정: Backend/.env 를 만들고 KEY=VALUE 로 적는다 (아래 '환경 변수' 섹션 참고)
 #    필요한 키 목록은 src/main/resources/application.properties 맨 위 주석에 있다.
-#    PostgreSQL 없이 H2로 혼자 돌릴 때: DB_URL=jdbc:h2:mem:zipfit;MODE=PostgreSQL;DATABASE_TO_LOWER=TRUE;DB_CLOSE_DELAY=-1, DB_USERNAME=sa
+#    PostgreSQL 없이 H2로 혼자 돌릴 때: DB_URL=jdbc:h2:mem:zipfit;MODE=PostgreSQL;DATABASE_TO_LOWER=TRUE;DB_CLOSE_DELAY=-1, DB_USERNAME=sa,
+#    DB_MIGRATE=false, DB_DDL_AUTO=create-drop (H2는 Flyway 마이그레이션 SQL을 못 돌린다)
 
 # 4. 실행
 ./gradlew bootRun
@@ -550,22 +550,25 @@ src/main/java/com/mockdata/zipfit/
 - **RDBMS**: PostgreSQL
 - **ORM**: Spring Data JPA (Hibernate)
 - **배포 DB**: AWS RDS PostgreSQL 18 (서울, `zipfit-db`). 매일 새벽 3시 덤프를 서버에 7개 남긴다 ([`deploy/README.md`](./deploy/README.md) 0장)
-- **마이그레이션**: Flyway는 아직 도입하지 않았다. 배포 서버도 `ddl-auto=update`로 테이블을 만든다
+- **마이그레이션**: Flyway. 구조는 `src/main/resources/db/migration`의 SQL 파일이 정한다 (아래 "DB 마이그레이션")
 - **공간 데이터**: PostGIS 없이 `latitude` / `longitude` 컬럼에 나눠 저장한다
 
-### 개발 중 설정
+### DB 마이그레이션 (Flyway)
 
-```yaml
-spring:
-  jpa:
-    hibernate:
-      ddl-auto: update   # 지금은 배포 서버도 이 설정이다. Flyway 도입 후 validate 로 전환
-    properties:
-      hibernate:
-        format_sql: true
-```
+테이블 구조는 앱이 바꾸지 않는다. `db/migration`의 SQL 파일이 순서대로 DB에 적용되고, 앱은 시작할 때 엔티티와 DB 구조가 맞는지만 확인한다(`ddl-auto=validate`). 맞지 않으면 앱이 뜨지 않고 어느 테이블·컬럼이 다른지 알려 준다.
 
-> ⚠️ 운영에서 `ddl-auto: update`는 컬럼 추가만 하고 이름 변경·삭제는 반영하지 않는다. 엔티티 필드 이름을 바꾸거나 지울 때는 RDS에서 직접 고치거나 Flyway를 먼저 도입할 것.
+- `V1__baseline.sql`: 2026-12-07 운영 DB 구조를 그대로 떠 온 기준선이다. **고치지 않는다.**
+  - 운영 DB와 기존 로컬 DB(테이블은 있고 Flyway 기록은 없는 DB)에는 실행되지 않고 "V1까지 적용됨"으로만 표시된다(`baseline-on-migrate`).
+  - 빈 DB(CI 테스트 DB, 새로 만든 로컬 DB)에는 이 파일이 실행돼 같은 구조가 된다.
+- 엔티티를 바꿀 때는 **같은 PR에 다음 번호의 SQL 파일을 추가한다.** 예: `V3__add_vote_comment.sql`
+  ```sql
+  ALTER TABLE vote ADD COLUMN comment varchar(200);
+  ```
+  - 번호는 develop에 이미 있는 가장 큰 번호 + 1. 다른 사람과 번호가 겹치면 나중에 머지하는 쪽이 번호를 올린다.
+  - 한 번 develop에 들어간 파일은 고치지 않는다(이미 적용된 DB와 내용이 달라진다). 잘못됐으면 다음 번호 파일로 고친다.
+  - 컬럼 삭제·이름 변경처럼 데이터가 사라지는 변경은 PR 설명에 적고, 배포 전에 DB 백업이 있는지 확인한다.
+- CI가 빈 테스트 DB에 모든 파일을 적용한 뒤 테스트를 돌리므로, 파일을 빠뜨리면 CI에서 바로 실패한다.
+- H2로 혼자 돌릴 때는 마이그레이션 SQL을 쓸 수 없으니 `.env`에 `DB_MIGRATE=false`, `DB_DDL_AUTO=create-drop`을 같이 둔다.
 
 ### 주요 제약 (기능명세서 4장 CRUD 매트릭스 기준)
 

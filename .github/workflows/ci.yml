@@ -48,19 +48,6 @@ jobs:
       - name: Build & Test
         run: ./gradlew build
 
-      # 임시: ddl-auto가 빈 테스트 DB에 만든 구조(= 엔티티가 기대하는 구조)를 덤프해 운영 구조와 비교한다. Flyway 전환 PR에서 지운다.
-      - name: Dump expected schema (temporary)
-        if: ${{ !cancelled() }}
-        run: docker run --rm --network host -e PGPASSWORD=postgres postgres:17 pg_dump -h localhost -U postgres --schema-only --no-owner --no-privileges --no-comments --schema=public zipfit_test > expected-schema.sql
-
-      - name: Upload expected schema (temporary)
-        if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@v7
-        with:
-          name: expected-schema
-          path: expected-schema.sql
-          retention-days: 3
-
       - name: Upload test report
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v7
