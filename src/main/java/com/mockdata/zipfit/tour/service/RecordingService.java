@@ -1,5 +1,6 @@
 package com.mockdata.zipfit.tour.service;
 
+import com.mockdata.zipfit.chat.service.ChatService;
 import com.mockdata.zipfit.common.event.UserWithdrawingEvent;
 import com.mockdata.zipfit.common.event.WorkspaceDeletingEvent;
 import com.mockdata.zipfit.common.exception.BusinessException;
@@ -7,6 +8,7 @@ import com.mockdata.zipfit.common.exception.ErrorCode;
 import com.mockdata.zipfit.tour.dto.RecordingRequests.ChunkResult;
 import com.mockdata.zipfit.tour.dto.RecordingRequests.SegmentResult;
 import com.mockdata.zipfit.tour.dto.RecordingRequests.TicketResult;
+import com.mockdata.zipfit.tour.dto.RecordingMessageResponse;
 import com.mockdata.zipfit.tour.dto.RecordingResponse;
 import com.mockdata.zipfit.tour.dto.TourResponse;
 import com.mockdata.zipfit.tour.entity.RecordingChunk;
@@ -50,7 +52,8 @@ import org.springframework.util.unit.DataSize;
  *   <li>투어를 시작하면 녹화를 만든다(RECORDING). 시작한 사람은 시작 버튼의 안내로 동의한다.
  *       녹화는 투어가 끝날 때까지 이어지고 중간에 멈추거나 동의를 철회하지 않는다.</li>
  *   <li>녹화 중에 들어오거나 다시 들어오는 사람은 참여할 때 동의해야 한다(참여=동의).</li>
- *   <li>방문자 화면이 녹화를 시작할 때 구간을 열고, 구간마다 조각을 0번부터 올린다. 화면을 새로 열면 다음 구간을 연다.</li>
+ *   <li>지금 호스트 화면이 녹화를 시작할 때 구간을 열고, 구간마다 조각을 0번부터 올린다. 화면을 새로 열거나
+ *       호스트를 넘기면(TOUR-11) 다음 구간을 연다.</li>
  *   <li>조각은 암호화해 DB에 저장하고({@link RecordingVault}, recording_chunk) 그룹 멤버만 구간 단위로 본다.
  *       보관 기간(기본 30일)이 지나면 지운다.</li>
  * </ol>
@@ -72,6 +75,7 @@ public class RecordingService {
 	private final WorkspaceAccess workspaceAccess;
 	private final RecordingVault vault;
 	private final RecordingTicketService ticketService;
+	private final ChatService chatService;
 	private final ApplicationEventPublisher eventPublisher;
 	private final Duration retention;
 	private final Duration uploadGrace;
@@ -88,6 +92,7 @@ public class RecordingService {
 		WorkspaceAccess workspaceAccess,
 		RecordingVault vault,
 		RecordingTicketService ticketService,
+		ChatService chatService,
 		ApplicationEventPublisher eventPublisher,
 		@Value("${recording.retention:30d}") Duration retention,
 		@Value("${recording.upload-grace:2m}") Duration uploadGrace,
@@ -103,6 +108,7 @@ public class RecordingService {
 		this.workspaceAccess = workspaceAccess;
 		this.vault = vault;
 		this.ticketService = ticketService;
+		this.chatService = chatService;
 		this.eventPublisher = eventPublisher;
 		this.retention = retention;
 		this.uploadGrace = uploadGrace;
@@ -131,15 +137,15 @@ public class RecordingService {
 	}
 
 	/**
-	 * TOUR-07 방문자 화면이 녹화를 시작할 때 구간을 연다. 열려 있던 구간은 닫는다(화면을 새로 연 경우).
-	 * 닫힌 구간도 잠깐은 늦게 온 조각을 받는다. 첫 구간의 형식을 녹화에도 남긴다.
+	 * TOUR-07 지금 호스트 화면이 녹화를 시작할 때 구간을 연다. 열려 있던 구간은 닫는다(화면을 새로 연 경우).
+	 * 닫힌 구간도 잠깐은 늦게 온 조각을 받는다. 첫 구간의 형식을 녹화에도 남긴다. 구간에는 녹화하는 호스트의 닉네임을 남긴다.
 	 */
 	@Transactional
 	public SegmentResult openSegment(Long recordingId, Long userId, String mimeType) {
 		Long tourId = recordingRepository.findTourIdById(recordingId)
 			.orElseThrow(() -> new BusinessException(ErrorCode.RECORDING_NOT_FOUND));
 		TourSession tour = lockInProgressTour(tourId, userId);
-		if (!tour.isVisitor(userId)) {
+		if (!tour.isHost(userId)) {
 			throw new BusinessException(ErrorCode.ONLY_VISITOR_ALLOWED);
 		}
 		TourRecording recording = recordingRepository.findForUpdate(recordingId)
@@ -149,7 +155,7 @@ public class RecordingService {
 		Optional<RecordingSegment> last = segmentRepository.findFirstByRecordingIdOrderBySegmentNoDesc(recordingId);
 		last.ifPresent(segment -> segment.close(now));
 		int segmentNo = last.map(segment -> segment.getSegmentNo() + 1).orElse(0);
-		segmentRepository.save(new RecordingSegment(recordingId, segmentNo, userId, tour.getVisitorNickname(), mimeType, now));
+		segmentRepository.save(new RecordingSegment(recordingId, segmentNo, userId, tour.currentHostNickname(), mimeType, now));
 		recording.recordFormat(mimeType);
 		return new SegmentResult(segmentNo);
 	}
@@ -195,7 +201,7 @@ public class RecordingService {
 		}
 		chunkRepository.save(new RecordingChunk(recordingId, segmentNo, seq, bytes.length,
 			vault.encrypt(recording.getStorageKey(), segmentNo, seq, bytes)));
-		segment.appendChunk(bytes.length);
+		segment.appendChunk(bytes.length, now);
 		recording.appendChunk(bytes.length);
 		return new ChunkResult(segment.getChunkCount(), segment.getSizeBytes());
 	}
@@ -212,8 +218,26 @@ public class RecordingService {
 		Map<Long, List<RecordingSegment>> segments = segmentRepository.findAllByRecordingIdInOrderBySegmentNoAsc(recordingIds)
 			.stream()
 			.collect(Collectors.groupingBy(RecordingSegment::getRecordingId));
+		Map<Long, TourSession> tours = tourRepository.findAllById(recordings.stream().map(TourRecording::getTourId).toList())
+			.stream()
+			.collect(Collectors.toMap(TourSession::getId, t -> t));
 		return recordings.stream()
-			.map(r -> toResponse(r, consents.getOrDefault(r.getId(), List.of()), segments.getOrDefault(r.getId(), List.of())))
+			.map(r -> toResponse(r, candidateOf(tours.get(r.getTourId())), consents.getOrDefault(r.getId(), List.of()),
+				segments.getOrDefault(r.getId(), List.of())))
+			.toList();
+	}
+
+	/**
+	 * TOUR-08 다시보기 대화 (그룹 멤버, 다시 볼 수 있는 녹화). 그 집보기에서 보낸 메시지를 시간순으로,
+	 * 녹화 시작부터 지난 시간과 함께 준다. 영상 파일에는 넣지 않는다.
+	 */
+	@Transactional(readOnly = true)
+	public List<RecordingMessageResponse> getMessages(Long recordingId, Long userId) {
+		TourRecording recording = requirePlayable(recordingId, userId);
+		Instant start = recording.getStartedAt() == null ? recording.getRequestedAt() : recording.getStartedAt();
+		return chatService.getTourMessages(recording.getTourId()).stream()
+			.map(m -> new RecordingMessageResponse(m.messageId(), m.sender(), m.content(), m.deleted(), m.createdAt(),
+				Duration.between(start, m.createdAt()).toMillis()))
 			.toList();
 	}
 
@@ -295,12 +319,14 @@ public class RecordingService {
 		if (video.legacy()) {
 			return vault.readLegacy(video.storageKey(), seq);
 		}
-		byte[] stored = chunkRepository.findData(video.recordingId(), video.segmentNo(), seq)
-			.orElseThrow(() -> new BusinessException(ErrorCode.RECORDING_VIDEO_MISSING));
+		byte[] stored = chunkRepository.findData(video.recordingId(), video.segmentNo(), seq);
+		if (stored == null) {
+			throw new BusinessException(ErrorCode.RECORDING_VIDEO_MISSING);
+		}
 		return vault.decrypt(video.storageKey(), video.segmentNo(), seq, stored);
 	}
 
-	/** TOUR-09 녹화한 방문자, 녹화에 동의한 참여자, 호스트가 지운다. 끝나기 전에는 지울 수 없다(먼저 멈춘다). */
+	/** TOUR-09 녹화를 시작한 집보기 호스트, 녹화에 동의한 참여자, 그룹 호스트가 지운다. 끝나기 전에는 지울 수 없다(먼저 멈춘다). */
 	@Transactional
 	public void delete(Long recordingId, Long userId) {
 		TourRecording recording = recordingRepository.findForUpdate(recordingId)
@@ -325,6 +351,17 @@ public class RecordingService {
 			.toList();
 		deleteAll(expired);
 		return expired.size();
+	}
+
+	/**
+	 * TOUR-11 호스트를 넘기면 넘긴 사람의 열린 구간을 닫는다. 투어 행을 잠근 상태에서 부른다.
+	 * 다음 구간은 새 호스트 기기가 녹화를 시작하며 연다. 닫힌 구간도 잠깐은 넘긴 사람 기기의 늦은 조각을 받는다.
+	 */
+	@Transactional
+	public void closeOpenSegment(Long tourId, Instant now) {
+		recordingRepository.findActiveForUpdate(tourId).ifPresent(recording ->
+			segmentRepository.findFirstByRecordingIdOrderBySegmentNoDesc(recording.getId())
+				.ifPresent(segment -> segment.close(now)));
 	}
 
 	/** TOUR-03 저장 공간이 모자라 녹화 없이 시작한 투어인지 (이 투어의 녹화 행이 없음) */
@@ -444,16 +481,24 @@ public class RecordingService {
 	}
 
 	private RecordingResponse toResponse(TourRecording recording) {
-		return toResponse(recording, consentRepository.findAllByRecordingIdOrderByIdAsc(recording.getId()),
+		return toResponse(recording, candidateOf(tourRepository.findById(recording.getTourId()).orElse(null)),
+			consentRepository.findAllByRecordingIdOrderByIdAsc(recording.getId()),
 			segmentRepository.findAllByRecordingIdOrderBySegmentNoAsc(recording.getId()));
 	}
 
-	private static RecordingResponse toResponse(TourRecording r, List<RecordingConsent> consents,
-		List<RecordingSegment> segments) {
+	/** A7 녹화 목록에 보여 줄 본 후보지. 투어를 시작할 때 저장한 ID와 이름이다 (후보지가 지워져도 남음). */
+	private static TourResponse.TourCandidate candidateOf(TourSession tour) {
+		return tour == null || tour.getCandidateId() == null ? null
+			: new TourResponse.TourCandidate(tour.getCandidateId(), tour.getCandidateName());
+	}
+
+	private static RecordingResponse toResponse(TourRecording r, TourResponse.TourCandidate candidate,
+		List<RecordingConsent> consents, List<RecordingSegment> segments) {
 		return new RecordingResponse(
 			r.getId(),
 			r.getTourId(),
 			r.getWorkspaceId(),
+			candidate,
 			r.getStatus(),
 			new TourResponse.Visitor(r.getRecorderUserId(), r.getRecorderNickname()),
 			PURPOSE,
@@ -483,7 +528,7 @@ public class RecordingService {
 		return segments.stream()
 			.map(s -> new RecordingResponse.Segment(s.getSegmentNo(),
 				new TourResponse.Visitor(s.getRecorderUserId(), s.getRecorderNickname()), s.getMimeType(), s.getChunkCount(),
-				s.getSizeBytes(), s.getStartedAt(), s.getEndedAt()))
+				s.getSizeBytes(), s.getStartedAt(), s.mediaEndedAt()))
 			.toList();
 	}
 

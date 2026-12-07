@@ -3,7 +3,6 @@ package com.mockdata.zipfit.tour.repository;
 import com.mockdata.zipfit.tour.entity.RecordingChunk;
 import java.util.Collection;
 import java.util.List;
-import java.util.Optional;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
@@ -17,8 +16,12 @@ public interface RecordingChunkRepository extends JpaRepository<RecordingChunk, 
 		where c.recordingId = :recordingId and c.segmentNo = :segmentNo order by c.seq""")
 	List<ChunkSize> findSizes(Long recordingId, int segmentNo);
 
+	/**
+	 * 조각 내용. 없으면 null.
+	 * {@code Optional<byte[]>}로 받으면 Spring Data가 배열을 원소마다 변환해 1.7MB 조각 하나에 약 1초가 걸려서 byte[]로 받는다.
+	 */
 	@Query("select c.data from RecordingChunk c where c.recordingId = :recordingId and c.segmentNo = :segmentNo and c.seq = :seq")
-	Optional<byte[]> findData(Long recordingId, int segmentNo, int seq);
+	byte[] findData(Long recordingId, int segmentNo, int seq);
 
 	@Modifying(flushAutomatically = true)
 	@Query("delete from RecordingChunk c where c.recordingId in :recordingIds")

@@ -25,7 +25,8 @@ import org.hibernate.annotations.CreationTimestamp;
 /**
  * 실시간 투어 세션 (TOUR-01). 시작·종료 시각만 남긴다. 영상은 참여자 모두가 동의해 녹화한 경우에만
  * {@link TourRecording}으로 따로 저장한다 (NFR-008, TOUR-07).
- * 회원이 탈퇴해도 이력이 남도록 방문자는 ID와 닉네임으로 기록한다.
+ * 회원이 탈퇴해도 이력이 남도록 방문자(시작한 멤버)와 지금 호스트는 ID와 닉네임으로 기록한다.
+ * 지금 호스트는 시작한 멤버이고, 넘기면 넘겨받은 참여자로 바뀐다 (TOUR-11).
  */
 @Entity
 @Table(name = "tour_session", indexes = @Index(columnList = "workspace_id, id"))
@@ -57,6 +58,15 @@ public class TourSession {
 	@Column(nullable = false, length = 20)
 	private String visitorNickname;
 
+	/**
+	 * 지금 카메라를 들고 송출·녹화하는 참여자 (TOUR-11). 시작할 때는 방문자와 같다.
+	 * 칸을 더하기 전에 시작한 투어는 비어 있고, 이때는 방문자가 호스트다.
+	 */
+	private Long hostUserId;
+
+	@Column(length = 20)
+	private String hostNickname;
+
 	@Enumerated(EnumType.STRING)
 	@Column(nullable = false, length = 20)
 	private TourStatus status;
@@ -69,7 +79,7 @@ public class TourSession {
 	@Column(length = 30)
 	private EndReason endReason;
 
-	/** 방문자 연결이 끊긴 시각. 제한 시간 안에 돌아오지 않으면 투어를 끝낸다 (TOUR-05). */
+	/** 지금 호스트의 연결이 끊긴 시각. 제한 시간 안에 돌아오지 않으면 투어를 끝낸다 (TOUR-05). 칸 이름은 넘기기 전의 이름이다. */
 	private Instant visitorDisconnectedAt;
 
 	@CreationTimestamp
@@ -83,6 +93,8 @@ public class TourSession {
 		this.workspace = workspace;
 		this.visitorUserId = visitorUserId;
 		this.visitorNickname = visitorNickname;
+		this.hostUserId = visitorUserId;
+		this.hostNickname = visitorNickname;
 		this.candidateId = candidateId;
 		this.candidateName = candidateName;
 		this.status = TourStatus.IN_PROGRESS;
@@ -93,17 +105,32 @@ public class TourSession {
 		return status == TourStatus.IN_PROGRESS;
 	}
 
-	public boolean isVisitor(Long userId) {
-		return visitorUserId.equals(userId);
+	public Long currentHostUserId() {
+		return hostUserId == null ? visitorUserId : hostUserId;
 	}
 
-	public void visitorDisconnected(Instant now) {
+	public String currentHostNickname() {
+		return hostUserId == null ? visitorNickname : hostNickname;
+	}
+
+	public boolean isHost(Long userId) {
+		return currentHostUserId().equals(userId);
+	}
+
+	public void hostDisconnected(Instant now) {
 		if (visitorDisconnectedAt == null) {
 			this.visitorDisconnectedAt = now;
 		}
 	}
 
-	public void visitorReturned() {
+	public void hostReturned() {
+		this.visitorDisconnectedAt = null;
+	}
+
+	/** TOUR-11 넘겨받은 참여자가 호스트가 된다. 넘겨받는 사람은 연결된 상태이므로 끊김 기록을 지운다. */
+	public void changeHost(Long userId, String nickname) {
+		this.hostUserId = userId;
+		this.hostNickname = nickname;
 		this.visitorDisconnectedAt = null;
 	}
 

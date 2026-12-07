@@ -25,6 +25,12 @@ public record NotificationResponse(
 	Instant updatedAt
 ) {
 
+	/** 같은 알림을 다른 문구로 (집보기 대화 요약 푸시) */
+	public NotificationResponse withMessage(String text) {
+		return new NotificationResponse(notificationId, type, workspaceId, workspaceName, text, targetId, count, read,
+			linkActive, createdAt, updatedAt);
+	}
+
 	public static NotificationResponse of(Notification n, boolean linkActive) {
 		return new NotificationResponse(
 			n.getId(), n.getType(), n.getWorkspaceId(), n.getWorkspaceName(), n.getMessage(), n.getTargetId(),

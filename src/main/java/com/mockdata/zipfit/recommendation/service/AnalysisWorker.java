@@ -127,10 +127,21 @@ public class AnalysisWorker {
 		return lines.stream()
 			.map(line -> new AiRecommendationRequest.Message(
 				speakers.computeIfAbsent(line.senderId(), id -> "멤버" + (speakers.size() + 1)),
-				line.content(),
+				contentOf(line),
 				line.sentAt()
 			))
 			.toList();
+	}
+
+	/**
+	 * 집보기 화면에서 보낸 메시지는 앞에 "[집보기] "를 붙인다. AI 요청 형식은 그대로다.
+	 * 후보지 이름은 붙이지 않는다. 붙이면 AI가 그 이름을 지역 조건으로 뽑는다(12-07 비교 실행).
+	 */
+	static String contentOf(ConversationLine line) {
+		if (line.tour() == null) {
+			return line.content();
+		}
+		return "[집보기] " + line.content();
 	}
 
 	private static String truncate(String value, int maxLength) {

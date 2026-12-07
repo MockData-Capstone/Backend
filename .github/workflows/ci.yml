@@ -16,7 +16,7 @@ jobs:
     name: Build & Test
     runs-on: ubuntu-latest
 
-    # 테스트 전용 PostgreSQL. 테스트가 테이블을 비우므로 운영 DB(RDS)나 팀 개발용 DB(Neon)에는 붙지 않는다.
+    # 테스트 전용 PostgreSQL. 테스트가 테이블을 비우므로 운영 DB(RDS)나 로컬 개발 DB(`zipfit`)에는 붙지 않는다.
     # build.gradle의 TEST_DB_* 기본값(localhost:5432/zipfit_test, postgres/postgres)과 맞춘다.
     services:
       postgres:

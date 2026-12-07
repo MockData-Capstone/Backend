@@ -69,15 +69,15 @@
 | **0. 회원·Workspace** | `AUTH-01~09` | 카카오 로그인(P0) · 자체 회원가입/로그인/비밀번호 재설정(P1) · 내 정보 관리 · 토큰 재발급 | P0 (일부 P1) |
 | | `WS-01~04` | Workspace 생성·조회·수정·삭제 | P0 |
 | | `MEM-01~06` | 초대 링크 발급(7일 만료)·참여, 멤버 조회, 호스트 위임·내보내기·나가기 | P0 |
-| **1. 채팅** | `CHAT-01~02` | 실시간 채팅 전송(WebSocket)·대화 기록 조회. 대화 원본은 AI 분석의 입력 | P0 |
+| **1. 채팅** | `CHAT-01~02` | 실시간 채팅 전송(WebSocket)·대화 기록 조회. 대화 원본은 AI 분석의 입력. 집보기 화면에서 보낸 메시지는 투어 태그를 붙여 같은 대화에 저장 | P0 |
 | **2. AI 위치 추천** | `REC-01~03` | 로컬 LLM이 대화에서 **8가지 조건**(지역·보증금·월세·면적·편의시설·목적지·경사 조건·차량 조건) 추출 → 카카오 로컬 API로 후보 검증 → 추천 이유 생성 → **조건 제안**(대화에 없던 조건도 입지 분석 근거와 함께 제안) | P0 |
 | **3. 입지 분석** | `LOC-01~05` | 목적지까지 도보 경로 **경사도**(수치지형도 표고/DEM), **차량 진입성**(건물 외곽선으로 계산한 골목 폭 + 촬영 지점 VLM, 판정이 없으면 프론트가 로드뷰 유무로 1차 판단), 일조(브이월드 건물정보 + 동지 태양 위치)·소음(주변 소음원 거리) 추정(P1), 로드뷰 직접 확인(P1) | P0 (일부 P1) |
 | **4. 후보지·비교** | `CAND-01~04`, `CMP-01` | 후보지 추가/조회/제외/이름 수정(좌표·이름만 저장), 경사도·진입성 비교표(요청 시 생성, 미저장) | P0 |
 | **5. 투표** | `VOTE-01~03` | 후보지별 찬성/반대 1표(변경 가능), 멤버별 기록·집계, "의견 갈림" 표시 | P0 |
 | **6. 조건 확정·매물 연동** | `COND-01~03`, `LINK-01~02` | LLM 추출 조건을 초기값으로 조건 확정(Workspace당 1건), 네이버부동산·다방 검색결과 **딥링크 생성**(크롤링 없음) | P0 |
-| **7. 미니게임·실시간 투어** | `GAME-01~06` | 룰렛/가위바위보로 방문자 1명 선정, 진행 중단 가능 | P0 (이력 조회는 P1) |
-| | `TOUR-01~06`, `SIG-01~06` | 모바일 웹 송출(방문자) → P2P 우선, 불가 시 TURN 중계 → 끊김 시 자동 재연결·재참여. **최대 6인**(4인부터 검증), **10분 이상 끊김 없이 유지** | P0 (이력 조회는 P1) |
-| | `TOUR-07~09` | 투어 녹화: **투어 시작 때 자동 녹화**(참여자는 참여할 때 동의), 녹화 중 표시, **AES-256-GCM 암호화 저장**, 그룹 멤버만 다시 보기, **30일 뒤 자동 삭제** | P1 |
+| **7. 실시간 투어** | `TOUR-01~06·10·11`, `SIG-01~05·07` | 그룹 멤버 누구나 볼 후보지를 골라 시작 → 모바일 웹 송출(지금 호스트, 다른 참여자에게 넘기기 가능) → P2P 우선, 불가 시 TURN 중계, 참여자 모두 목소리 연결 → 끊김 시 자동 재연결·재참여. **최대 6인**(4인부터 검증), **10분 이상 끊김 없이 유지** | P0 (이력 조회는 P1) |
+| | `GAME-01~06`, `SIG-06` | 미니게임. 2026-12-07부터 화면에서 새로 시작하지 않는다(지난 결과 화면과 서버 API는 남아 있고 발표 뒤 삭제) | 사용 안 함 |
+| | `TOUR-07~09` | 투어 녹화: **투어 시작 때 자동 녹화**(참여자는 참여할 때 동의, 참여자 목소리 포함), 다시보기 때 그 집보기 대화 표시, 녹화 중 표시, **AES-256-GCM 암호화 저장**, 그룹 멤버만 다시 보기, **30일 뒤 자동 삭제** | P1 |
 | **공통. 알림** | `NOTI-01~05` | 새 멤버 입장·새 메시지·AI 분석 완료·투표·투어 시작 — 앱 내 알림(P1) → 알림함 → 웹 푸시(P2) | P1 (웹 푸시는 P2) |
 
 > ⚠️ **기존 F-01~F-09 체계는 폐기되었다.** 위 도메인 기능 ID(`AUTH`/`WS`/`MEM`/`CHAT`/`REC`/`LOC`/`CAND`/`CMP`/`VOTE`/`COND`/`LINK`/`GAME`/`TOUR`/`SIG`/`NOTI`)가 PRD FR-xxx 요구사항을 구현 단위로 쪼갠 최신 기준이다.
@@ -94,7 +94,7 @@ flowchart TD
     D --> E["4 · 후보지 추가 · 비교표<br/>CAND · CMP"]
     E --> F["5 · 찬/반 투표<br/>VOTE (멤버당 1표)"]
     F --> G["6 · 조건 확정 · 매물 딥링크<br/>COND · LINK"]
-    G --> H["7 · 미니게임 → 실시간 투어<br/>GAME → TOUR · SIG (P2P/TURN)"]
+    G --> H["7 · 볼 후보지 선택 → 실시간 투어<br/>TOUR · SIG (P2P/TURN)"]
     N["공통 · 알림<br/>NOTI"] -.-> B
     N -.-> C
     N -.-> F
@@ -112,7 +112,7 @@ flowchart TD
 | **Language / Build** | Java 21, Gradle (Groovy DSL), Lombok |
 | **Framework** | Spring Boot 4.1.1 (Web MVC, WebSocket, Validation, Mail) |
 | **인증** | Spring Security, BCrypt, JWT (jjwt 0.12, 접근 토큰 30분 + 재발급 토큰 14일 httpOnly 쿠키), 카카오·구글 OAuth 2.0 |
-| **DB** | Spring Data JPA + PostgreSQL (배포: AWS RDS 서울, 팀 개발: Neon). 혼자 개발할 때는 H2(PostgreSQL 모드)도 된다 |
+| **DB** | Spring Data JPA + PostgreSQL (배포: AWS RDS 서울, 개발: 로컬 PostgreSQL). 혼자 빠르게 돌릴 때는 H2(PostgreSQL 모드)도 된다 |
 | **실시간** | 순수 WebSocket 3종 (`/ws/workspaces`, `/ws/signaling`, `/ws/notifications`). STOMP는 쓰지 않는다 |
 | **WebRTC** | 브라우저 내장 WebRTC + STUN(구글 공개) + TURN(coturn, 시간 제한 자격증명) |
 | **외부 연동** | 카카오 로컬 장소 검색(소음 추정), 브이월드 GIS건물통합정보(일조 추정), Gmail SMTP(비밀번호 재설정 메일) |
@@ -172,7 +172,7 @@ docker run -d --name zipfit-db \
 
 # 3. 비밀값 설정: Backend/.env 를 만들고 KEY=VALUE 로 적는다 (아래 '환경 변수' 섹션 참고)
 #    필요한 키 목록은 src/main/resources/application.properties 맨 위 주석에 있다.
-#    Neon 대신 H2로 혼자 돌릴 때: DB_URL=jdbc:h2:mem:zipfit;MODE=PostgreSQL;DATABASE_TO_LOWER=TRUE;DB_CLOSE_DELAY=-1, DB_USERNAME=sa
+#    PostgreSQL 없이 H2로 혼자 돌릴 때: DB_URL=jdbc:h2:mem:zipfit;MODE=PostgreSQL;DATABASE_TO_LOWER=TRUE;DB_CLOSE_DELAY=-1, DB_USERNAME=sa
 
 # 4. 실행
 ./gradlew bootRun
@@ -189,9 +189,9 @@ docker run -d --name zipfit-db \
 java -jar build/libs/*.jar
 ```
 
-테스트는 Neon과 같은 **PostgreSQL**에서 돈다. 설정은 `application.properties`를 그대로 쓰고, DB만 테스트 전용 DB로 바꾼다(`build.gradle`의 `test` 태스크).
+테스트는 배포 DB(RDS)와 같은 **PostgreSQL**에서 돈다. 설정은 `application.properties`를 그대로 쓰고, DB만 테스트 전용 DB로 바꾼다(`build.gradle`의 `test` 태스크).
 
-> ⚠️ 테스트는 끝날 때마다 **모든 테이블을 비운다**(`AuthTestSupport.cleanUp()`). 운영 Neon(`DB_URL`)으로 돌리면 데이터가 지워지므로, `TEST_DB_URL`이 `DB_URL`과 같으면 빌드가 멈춘다.
+> ⚠️ 테스트는 끝날 때마다 **모든 테이블을 비운다**(`AuthTestSupport.cleanUp()`). 앱 DB(`DB_URL`)로 돌리면 데이터가 지워지므로, `TEST_DB_URL`이 `DB_URL`과 같으면 빌드가 멈춘다.
 
 | 변수 (`.env` 또는 환경 변수) | 기본값 |
 |---|---|
@@ -201,7 +201,7 @@ java -jar build/libs/*.jar
 
 - 배포(AWS EC2 + Docker): [`deploy/README.md`](./deploy/README.md) 참고
 - CI(GitHub Actions): PR과 `develop`·`main` 푸시마다 PostgreSQL 컨테이너를 새로 띄워 전체 테스트를 돌린다. 설정할 것이 없다.
-- 로컬(선택): `TEST_DB_URL`이 없으면 테스트를 건너뛴다(경고만 나오고 빌드는 통과). 로컬에서도 돌리려면 내 PostgreSQL에 빈 DB `zipfit_test`를 만들거나, Neon에서 **테스트용 브랜치**를 따로 만들어 그 주소를 `TEST_DB_URL`에 넣는다. 테스트가 테이블을 비우므로 여러 사람이 같은 테스트 DB를 동시에 쓰지 않는다.
+- 로컬(선택): `TEST_DB_URL`이 없으면 테스트를 건너뛴다(경고만 나오고 빌드는 통과). 로컬에서도 돌리려면 내 PostgreSQL에 빈 DB `zipfit_test`를 만들어 그 주소를 `TEST_DB_URL`에 넣는다. 테스트가 테이블을 비우므로 여러 사람이 같은 테스트 DB를 동시에 쓰지 않는다.
 
 ---
 
@@ -245,7 +245,7 @@ java -jar build/libs/*.jar
 | `WEBRTC_TURN_URLS` / `WEBRTC_TURN_SECRET` | TURN 서버 주소 / coturn `static-auth-secret`과 같은 값. 비우면 STUN만 준다 | - | ⬜ (TOUR, SIG) |
 | `WEBPUSH_VAPID_PUBLIC_KEY` | 웹 푸시 VAPID 공개키. 비우면 웹 푸시 미사용 | - | ⬜ (NOTI-04, P2) |
 
-설정값 중 환경 변수로 바꾸지 않는 것(`application.properties`에 고정): 투어 최대 인원 6명(`tour.max-participants`), 방문자 재참여 대기 3분, 가위바위보 라운드 10초, AI 분석에 넣는 최근 메시지 300개·분석 제한 5분, 비밀번호 재설정 링크 30분. 배포 서버의 값은 `deploy/.env`([`deploy/README.md`](./deploy/README.md))에서 정한다.
+설정값 중 환경 변수로 바꾸지 않는 것(`application.properties`에 고정): 투어 최대 인원 6명(`tour.max-participants`), 호스트 재참여 대기 3분, 가위바위보 라운드 10초, AI 분석에 넣는 최근 메시지 300개·분석 제한 5분, 비밀번호 재설정 링크 30분. 배포 서버의 값은 `deploy/.env`([`deploy/README.md`](./deploy/README.md))에서 정한다.
 
 > ⚠️ OpenAI 등 **외부 LLM API 키는 두지 않는다.** 대화 분석은 반드시 자체 GPU 서버의 로컬 LLM에서만 처리한다(NFR-016).
 
@@ -379,7 +379,7 @@ src/main/java/com/mockdata/zipfit/
 | `PATCH` | `/api/workspaces/{workspaceId}/host` | 호스트 위임 `{ userId }` | MEM-04 |
 | `DELETE` | `/api/workspaces/{workspaceId}/members/{userId}` | 멤버 내보내기 (호스트) | MEM-05 |
 | `DELETE` | `/api/workspaces/{workspaceId}/members/me` | Workspace 나가기 | MEM-06 |
-| `GET` | `/api/workspaces/{workspaceId}/messages?before=&after=&size=` | 대화 기록 (시간순, 기본 50·최대 100개) | CHAT-02 |
+| `GET` | `/api/workspaces/{workspaceId}/messages?before=&after=&size=` | 대화 기록 (시간순, 기본 50·최대 100개). 집보기 화면에서 보낸 메시지는 `tour`가 있다(`CHAT_MESSAGE`와 같음) | CHAT-02 |
 | `WS` | `/ws/workspaces?workspaceId=&token=` | Workspace 소켓: 채팅과 실시간 동기화 | CHAT-01 |
 | `POST` | `/api/workspaces/{workspaceId}/recommendations` | AI 분석 요청 → 202 (대화 없음·분석 중이면 409) | REC-01 |
 | `GET` | `/api/workspaces/{workspaceId}/recommendations` | 최근 분석 상태 + 최근 완료된 분석의 추천 위치 (`addedAsCandidate`, 범위 반경 `radiusMeters` 포함). 직전 완료 분석의 추출 조건 `previousConditions`(첫 분석이면 null) | REC-02 |
@@ -406,21 +406,25 @@ src/main/java/com/mockdata/zipfit/
 | `POST` | `/api/minigames/{gameId}/draw` | 룰렛 추첨 | GAME-02 |
 | `POST` | `/api/minigames/{gameId}/rounds/{roundNo}/choices` | 가위바위보 선택 `{ choice: ROCK \| PAPER \| SCISSORS }` (10초 안에 안 내면 서버가 무작위) | GAME-02 |
 | `DELETE` | `/api/minigames/{gameId}` | 게임 중단 (시작한 멤버). 지우지 않고 `ABORTED`가 된 게임을 200으로 돌려준다 | GAME-04 |
-| `POST` | `/api/workspaces/{workspaceId}/tours` | 투어 시작 (가장 최근 미니게임 방문자) → `{ tour, signalingPath, ice }`. 녹화도 함께 시작한다(녹화 합계가 상한 이상이면 녹화 없이, `recordingSkipped: true`) | TOUR-01, TOUR-07 |
+| `POST` | `/api/workspaces/{workspaceId}/tours` | 투어 시작 (그룹 멤버 누구나, 시작한 멤버가 방문자이자 처음 호스트) → `{ tour, signalingPath, ice }`. 녹화도 함께 시작한다(녹화 합계가 상한 이상이면 녹화 없이, `recordingSkipped: true`) | TOUR-01, TOUR-07 |
 | `GET` | `/api/workspaces/{workspaceId}/tours/current` | 투어 상태·참여자·연결 상태 (없으면 `tour: null`) | TOUR-03 |
 | `GET` | `/api/workspaces/{workspaceId}/tours` | 종료된 투어 이력 | TOUR-06 |
-| `POST` | `/api/tours/{tourId}/participants?recordingConsent=` | 투어 참여 (방문자 포함 최대 6명) → `{ tour, signalingPath, ice }`. 녹화 중이면 `recordingConsent=true`로 동의해야 한다(아니면 409 `RECORDING_CONSENT_REQUIRED`) | TOUR-02, TOUR-07 |
-| `DELETE` | `/api/tours/{tourId}/participants/me` | 투어 나가기 (시청자) | TOUR-04 |
-| `DELETE` | `/api/tours/{tourId}` | 투어 종료 (방문자) | TOUR-04 |
-| `POST` | `/api/tours/{tourId}/rejoin` | 방문자 재참여 (3분 안에 돌아오지 않으면 자동 종료) | TOUR-05 |
+| `POST` | `/api/tours/{tourId}/participants?recordingConsent=` | 투어 참여 (호스트 포함 최대 6명) → `{ tour, signalingPath, ice }`. 녹화 중이면 `recordingConsent=true`로 동의해야 한다(아니면 409 `RECORDING_CONSENT_REQUIRED`) | TOUR-02, TOUR-07 |
+| `DELETE` | `/api/tours/{tourId}/participants/me` | 투어 나가기 (호스트가 아닌 참여자. 호스트를 넘긴 사람도 나갈 수 있다) | TOUR-04 |
+| `DELETE` | `/api/tours/{tourId}` | 투어 종료 (지금 호스트) | TOUR-04 |
+| `POST` | `/api/tours/{tourId}/rejoin` | 지금 호스트 재참여 (3분 안에 돌아오지 않으면 자동 종료) | TOUR-05 |
+| `POST` | `/api/tours/{tourId}/host-handoff` | 호스트 넘기기 요청 (지금 호스트) `{ targetUserId }` → 201 `{ tourId, from, target, expiresAt }`. 대상은 지금 연결된(`CONNECTED`) 다른 참여자(아니면 409 `HOST_HANDOFF_TARGET_UNAVAILABLE`). 요청은 투어당 1건, 60초 유효, 새 요청이 이전 요청을 대신한다 | TOUR-11 |
+| `POST` | `/api/tours/{tourId}/host-handoff/accept` | 호스트 넘기기 수락 (요청받은 참여자) → 바뀐 투어 상태. 호스트와 역할이 서로 바뀌고 넘긴 사람의 열린 녹화 구간이 닫힌다. 요청이 없거나 60초가 지났으면 409 `NO_HOST_HANDOFF_REQUEST` | TOUR-11 |
+| `POST` | `/api/tours/{tourId}/host-handoff/reject` | 호스트 넘기기 거절 (요청받은 참여자) → 204 | TOUR-11 |
 | `GET` | `/api/tours/{tourId}/ice-servers` | STUN·TURN 서버와 시간 제한 자격증명 (`expiresAt` 전에 다시 받기) | TOUR-02 |
-| `POST` | `/api/recordings/{recordingId}/segments` | 녹화 구간 열기 (방문자, 화면이 녹화를 시작할 때마다) `{ mimeType }` → `{ segmentNo }`. 열려 있던 구간은 닫힌다 | TOUR-07 |
-| `PUT` | `/api/recordings/{recordingId}/segments/{segmentNo}/chunks/{seq}` | 녹화 조각 올리기 (그 구간을 연 방문자, `application/octet-stream`, 구간마다 0부터 순서대로, 조각 10MB, 닫힌 뒤 2분까지 받음) → `{ chunkCount, sizeBytes }` | TOUR-07 |
-| `GET` | `/api/workspaces/{workspaceId}/recordings` | 다시 볼 수 있는 녹화 (최신순, 그룹 멤버, 구간 목록 `segments` 포함) | TOUR-08 |
+| `POST` | `/api/recordings/{recordingId}/segments` | 녹화 구간 열기 (지금 호스트, 화면이 녹화를 시작할 때마다. 호스트를 넘기면 새 호스트가 다음 구간을 연다) `{ mimeType }` → `{ segmentNo }`. 열려 있던 구간은 닫힌다 | TOUR-07 |
+| `PUT` | `/api/recordings/{recordingId}/segments/{segmentNo}/chunks/{seq}` | 녹화 조각 올리기 (그 구간을 연 사람, `application/octet-stream`, 구간마다 0부터 순서대로, 조각 10MB, 닫힌 뒤 2분까지 받음) → `{ chunkCount, sizeBytes }` | TOUR-07 |
+| `GET` | `/api/workspaces/{workspaceId}/recordings` | 다시 볼 수 있는 녹화 (최신순, 그룹 멤버, 구간 목록 `segments` 포함. 구간 `endedAt`은 닫힌 시각과 마지막 조각을 받은 시각 중 이른 쪽. 본 후보지 `candidate: { candidateId, name }`, 후보지 없이 시작했으면 `null`) | TOUR-08 |
 | `POST` | `/api/recordings/{recordingId}/tickets` | 재생 티켓 (그룹 멤버) → `{ ticket, expiresAt }`. 녹화 1건·받은 회원에 묶이고 30분 동안 여러 번 쓴다 | TOUR-08 |
+| `GET` | `/api/recordings/{recordingId}/messages` | 다시보기 대화 (그룹 멤버, 끝난 녹화만). 녹화한 집보기에서 보낸 메시지를 시간순으로 → `{ items: [{ messageId, sender, content, deleted, createdAt, offsetMs }] }`. `offsetMs`는 녹화 시작 시각(투어 시작 시각과 같다)부터 보낸 시각까지(밀리초), 구간이 여러 개여도 이어서 센다 | TOUR-08 |
 | `GET` | `/api/recordings/{recordingId}/segments/{segmentNo}/video?ticket=` | 구간 영상 (로그인 토큰 대신 티켓, `Range` 한 범위면 206, 범위가 틀리면 416, `Cache-Control: no-store`) | TOUR-08 |
-| `DELETE` | `/api/recordings/{recordingId}` | 녹화 삭제 (녹화한 방문자·동의한 참여자·호스트, 녹화 중에는 불가. 조각·구간·동의 기록을 함께 지운다) | TOUR-09 |
-| `WS` | `/ws/signaling?tourId=&token=` | WebRTC 시그널링 | SIG-01~05 |
+| `DELETE` | `/api/recordings/{recordingId}` | 녹화 삭제 (녹화를 시작한 집보기 호스트·동의한 참여자·그룹 호스트, 녹화 중에는 불가. 조각·구간·동의 기록을 함께 지운다) | TOUR-09 |
+| `WS` | `/ws/signaling?tourId=&token=` | WebRTC 시그널링, 호스트 넘기기 알림, 캠·마이크 상태 | SIG-01~05, SIG-07, TOUR-11 |
 | `GET` | `/api/notifications?cursor=&size=&unreadOnly=` | 알림함 (최신순, 2주 보관) → `{ items, nextCursor, hasNext, unreadCount }` | NOTI-02 |
 | `GET` | `/api/notifications/unread-count` | 읽지 않은 개수 | NOTI-02 |
 | `PATCH` | `/api/notifications/{notificationId}/read` | 한 건 읽음 → `{ notificationId, unreadCount }` | NOTI-03 |
@@ -434,8 +438,8 @@ src/main/java/com/mockdata/zipfit/
 
 | 방향 | type | data |
 |---|---|---|
-| 클라이언트 → 서버 | `CHAT_SEND` | `{ clientMessageId, content }` (내용 1~1,000자, 같은 clientMessageId는 다시 저장하지 않음) |
-| 서버 → 전원 | `CHAT_MESSAGE` | `{ messageId, workspaceId, clientMessageId, sender, content, deleted, createdAt }` |
+| 클라이언트 → 서버 | `CHAT_SEND` | `{ clientMessageId, content, tourId }` (내용 1~1,000자, 같은 clientMessageId는 다시 저장하지 않음). `tourId`는 집보기 화면에서 보낼 때만 넣는다. 그 집보기가 이 그룹에서 진행 중이고 보낸 사람이 지금 참여자여야 한다(아니면 `TOUR_NOT_FOUND`·`TOUR_NOT_IN_PROGRESS`·`NOT_TOUR_PARTICIPANT`) |
+| 서버 → 전원 | `CHAT_MESSAGE` | `{ messageId, workspaceId, clientMessageId, sender, content, deleted, createdAt, tour }`. `tour`는 집보기 화면에서 보낸 메시지면 `{ tourId, visitor: { userId, nickname }, candidate: { candidateId, name } }`, 아니면 `null`. `visitor`는 집보기를 시작한 사람(호스트를 넘겨도 그대로), `candidate`는 후보지 없이 시작했으면 `null` |
 | 서버 → 전원 | `MEMBER_JOINED` | 멤버 목록 항목과 같음 |
 | 서버 → 전원 | `MEMBER_LEFT`, `MEMBER_KICKED` | `{ userId }` (당사자는 받은 뒤 4403으로 닫힘) |
 | 서버 → 전원 | `MEMBER_ONLINE`, `MEMBER_OFFLINE` | `{ userId }` (같은 회원이 여러 탭이면 첫 연결·마지막 해제 때만 보낸다) |
@@ -460,6 +464,7 @@ src/main/java/com/mockdata/zipfit/
 | 서버 → 전원 | `CONDITION_SUGGESTION_ACCEPTED` | `{ type }` → 조건 제안을 다시 조회한다 |
 | 서버 → 전원 | `TOUR_STARTED` | 투어 상태와 같음 |
 | 서버 → 전원 | `TOUR_ENDED` | `{ tourId, reason }` |
+| 서버 → 전원 | `TOUR_HOST_CHANGED` | 투어 상태와 같음 (호스트를 넘겼을 때, TOUR-11) |
 
 > 미니게임 참가자는 Workspace 소켓에 접속 중인 멤버만 고를 수 있다. 게임 화면에서도 Workspace 소켓을 연결해 두어야 한다.
 
@@ -473,22 +478,27 @@ src/main/java/com/mockdata/zipfit/
 - 알림 유형(`type`)과 이동할 화면: `MEMBER_JOINED` 멤버 목록, `NEW_MESSAGE` 채팅, `ANALYSIS_COMPLETED` 추천 위치, `VOTE_NEEDED` 후보지(`targetId`), `TOUR_STARTED` 투어(`targetId`).
 - 새 메시지 알림은 Workspace별로 읽지 않은 1건에 묶이고 `count`가 늘어난다. Workspace 소켓에 접속해 그 화면을 보고 있으면 오지 않는다.
 - 새 메시지 알림의 웹 푸시만 묶어 보낸다 (`ChatNotificationScheduler`). 그룹 대화가 2분 조용해지거나 첫 대기 뒤 10분이 지나면 1번, 같은 회원·같은 그룹에는 5분에 최대 1번이다. 그 사이 그룹 화면을 열었거나 알림을 읽었으면 보내지 않는다. 시간 값은 `notification.chat.*` 설정이다.
+- 집보기 대화(`tour`가 있는 메시지)는 지금 그 집보기에 참여 중인 사람에게 알림을 남기지 않고, 묶음 푸시에도 넣지 않는다. 집보기가 끝나면 한 번도 참여하지 않았고 그룹 화면을 보고 있지 않은 멤버에게 "지민님의 집보기 대화가 n개 있습니다." 푸시를 1번 보낸다. 묶음 푸시와 같이 새 메시지 알림을 이미 읽었거나 앱(알림 소켓)에 접속해 있으면 보내지 않는다.
 
 **시그널링 소켓 메시지** (`/ws/signaling`) — 투어 시작·참여 응답의 `signalingPath`에 `&token=`을 붙여 접속한다.
 
 | 방향 | type | data |
 |---|---|---|
 | 클라이언트 → 서버 | `JOIN` | 없음. 접속 직후 보낸다 (보내기 전에는 중계하지 않는다) |
-| 서버 → 나 | `JOINED` | `{ tourId, selfUserId, visitorUserId, peers: [{ userId, nickname, role, connectionState }] }` |
-| 서버 → 다른 참여자 | `PEER_JOINED` | `{ userId, nickname, role }` (방문자는 이걸 받고 새 참여자에게만 offer를 만든다) |
+| 서버 → 나 | `JOINED` | `{ tourId, selfUserId, hostUserId, visitorUserId, peers: [{ userId, nickname, role, connectionState }], mediaStates: [{ userId, camera, mic, device }] }`. `visitorUserId`는 `hostUserId`와 같다(옛 화면용). `mediaStates`는 peers가 마지막으로 알린 캠·마이크 상태 |
+| 서버 → 다른 참여자 | `PEER_JOINED` | `{ userId, nickname, role }` (새로 들어온 참여자가 `JOINED`의 기존 참여자 모두에게 offer를 보내므로, 기존 참여자는 받은 offer에 답만 한다) |
 | 클라이언트 → 서버 → 상대 | `OFFER`, `ANSWER`, `ICE_CANDIDATE` | 보낼 때 `{ targetUserId, sdp \| candidate }`, 받을 때 `fromUserId`가 붙는다 |
 | 클라이언트 → 서버 | `CONNECTION_STATE` | `{ state: CONNECTING \| CONNECTED \| DISCONNECTED }` |
-| 서버 → 다른 참여자 | `PEER_STATE` | `{ userId, state }` ("방문자 연결 끊김" 표시) |
+| 서버 → 다른 참여자 | `PEER_STATE` | `{ userId, state }` ("호스트 연결 끊김" 표시) |
+| 클라이언트 → 서버 → 다른 참여자 | `MEDIA_STATE` | 보낼 때 `{ camera, mic, device: PC \| MOBILE }`, 받을 때 `userId`가 붙는다. 서버는 연결이 끝날 때까지 마지막 값을 기억해 나중에 들어온 사람의 `JOINED`에 넣는다 (SIG-07) |
+| 서버 → 대상 | `HOST_HANDOFF_REQUESTED` | 호스트 넘기기 요청 응답과 같음 `{ tourId, from, target, expiresAt }`. 요청받은 참여자에게만 간다 (TOUR-11) |
+| 서버 → 요청한 호스트 | `HOST_HANDOFF_REJECTED` | 요청 응답과 같음. 대상이 거절했을 때 요청한 호스트에게만 간다 (TOUR-11) |
+| 서버 → 전원 | `HOST_CHANGED` | `{ tourId, previousHostUserId, hostUserId, hostNickname }` (TOUR-11) |
 | 서버 → 다른 참여자 | `PEER_LEFT` | `{ userId }` (그 상대와의 RTCPeerConnection을 정리) |
 | 서버 → 전원 | `RECORDING_UPDATED` | 녹화 응답과 같음 (`status: RECORDING \| COMPLETED`, `consents`, `segments`, `endReason`). 녹화 중에 누가 동의하고 들어올 때와 녹화가 끝날 때(투어 종료, 최대 크기) 보낸다. `PENDING_CONSENT`·`CANCELLED`는 2026-12-06 전 녹화에만 있다 (TOUR-07) |
 | 서버 → 전원 | `TOUR_ENDED` | `{ tourId, reason }` 뒤 4404로 닫힘 |
 
-> 투어 상태(`tour`)에는 진행 중인 녹화가 `recording`으로 붙는다(없으면 null). 녹화 합계 상한 때문에 녹화 없이 진행 중이면 `recordingSkipped`가 true다. 녹화 영상은 시그널링 소켓을 거치지 않고 방문자 기기가 녹화 API로 올린다.
+> 투어 상태(`tour`)에는 진행 중인 녹화가 `recording`으로 붙는다(없으면 null). 녹화 합계 상한 때문에 녹화 없이 진행 중이면 `recordingSkipped`가 true다. 녹화 영상은 시그널링 소켓을 거치지 않고 지금 호스트 기기가 녹화 API로 올린다. `visitor`는 시작한 멤버이고 넘겨도 바뀌지 않는다. 지금 호스트는 `host`, 연결 여부는 `hostConnected`다(`visitorConnected`는 같은 값, 옛 화면용). 참여자 `role`은 `VISITOR`가 지금 호스트, `VIEWER`가 나머지이고 넘기면 서로 바뀐다. 종료 사유 `VISITOR_*`도 지금 호스트 기준이다(값 이름은 DB 제약 때문에 그대로 둔다).
 
 ### AI 서버 연동 (`/api/ai/*`)
 
@@ -527,7 +537,8 @@ src/main/java/com/mockdata/zipfit/
 | 비교표 `POST /comparisons` | 비교표를 생성·저장하고 GET으로 조회, 일조량·소음 포함 | 저장하지 않고 GET·POST 모두 요청 시 생성. 경사도·진입성·일조·소음·투표 (CMP-01, LOC-04) |
 | 후보지 상세·이름 수정 | 행 없음 | `GET`·`PATCH /api/candidates/{id}` (CAND-02·04) |
 | 미니게임 진행 통지 | 시그널링 카테고리 | 게임 중에는 투어 방이 없어 Workspace 소켓으로 보낸다. 중단(`GAME_ABORTED`)·참가자 이탈(`GAME_PLAYER_LEFT`) 통지 추가 (SIG-06, GAME-02·04) |
-| 시그널링 연결 상태 | `CONNECTION_STATE`만 | 다른 참여자에게 `PEER_STATE`로 알린다 ("방문자 연결 끊김" 표시, SIG-04) |
+| 시그널링 연결 상태 | `CONNECTION_STATE`만 | 다른 참여자에게 `PEER_STATE`로 알린다 ("호스트 연결 끊김" 표시, SIG-04) |
+| 호스트 넘기기·캠·마이크 상태 | 행 없음 | 호스트 넘기기 요청·수락·거절 API와 `HOST_HANDOFF_*`·`HOST_CHANGED`·`TOUR_HOST_CHANGED` 통지(TOUR-11), `MEDIA_STATE`(SIG-07). 노션에 추가 필요 |
 | 조건 제안·확정 조건·매물 검색 링크 | 행 없음 | 기능명세서(REC-03, COND-01~03, LINK-01·02)를 보고 경로를 정했다. 노션에 추가 필요 |
 | 보고 있는 Workspace 보고 `VIEWING_WORKSPACE` | 생략 가능 | Workspace 소켓 접속으로 판단하므로 받지 않는다 (API명세서 설명대로 생략) |
 | 투어 녹화 | 행 없음 (NFR-008 "녹화·저장하지 않는다") | 투어 시작 때 자동 녹화(참여할 때 동의)·암호화 DB 저장·30일 자동 삭제 (TOUR-07~09, 2026-11-30 결정, 2026-12-06 변경). 노션에 추가 필요 |
@@ -567,7 +578,7 @@ spring:
 | `push_subscription` | `UNIQUE (user_id, device_id)` | 기기 단위 구독 관리, 무효 구독 자동 정리 |
 | `chat_message` | 작성자 탈퇴 시 `content` NULL 처리 | 회원 탈퇴 시 대화 내용 파기 (NFR-016), 메시지 자체는 유지 |
 | `tour_recording` | `UNIQUE (active_tour_id)`, `expires_at` 인덱스 | 투어당 진행 중인 녹화 1개. `expires_at`(끝난 뒤 30일)이 지나면 구간·조각·동의 기록과 함께 지운다. 2026-12-06 전 녹화는 영상이 `RECORDING_DIR`에 있고 파일도 함께 지운다 (TOUR-07·09) |
-| `recording_segment` | `UNIQUE (recording_id, segment_no)` | 방문자 화면이 녹화를 새로 시작할 때마다 1행(영상 머리가 새로 생기므로 따로 재생). 녹화자·형식·크기·시각 |
+| `recording_segment` | `UNIQUE (recording_id, segment_no)` | 지금 호스트 화면이 녹화를 새로 시작할 때마다 1행(호스트를 넘기면 새 호스트가 다음 행을 연다)(영상 머리가 새로 생기므로 따로 재생). 녹화자·형식·크기·시각, 마지막 조각을 받은 시각(`last_chunk_at`, 재생 길이 계산용) |
 | `recording_chunk` | `UNIQUE (recording_id, segment_no, seq)` | AES-256-GCM으로 암호화한 조각(`bytea`). 매일 백업에서 내용은 뺀다 |
 | `recording_consent` | `UNIQUE (recording_id, user_id)` | 참여자별 동의·거절·시각·안내 문구 버전 기록. 녹화와 함께 지운다 |
 | `candidate` | 좌표+이름만 저장 (시설 정보 컬럼 없음) | 카카오 API 응답 비저장 원칙 (NFR-013) |
@@ -612,8 +623,8 @@ spring:
 - 투어 세션은 Workspace 멤버만 입장 가능(참여 시점 검증).
 - 실시간 영상은 **API·시그널링 서버를 거치지 않는다.**
 - 녹화(TOUR-07~09)는 **투어를 시작하면 자동으로 시작**하고, 참여자는 참여할 때 동의한다. 동의 기록(회원·시각·안내 문구 버전)을 남긴다. 녹화 중에는 모든 화면에 "녹화 중"을 띄운다.
-- 녹화 영상은 방문자 기기가 조각으로 올리고, 서버가 **AES-256-GCM으로 암호화**해 DB에 둔다. 영상 주소는 그룹 멤버가 받은 30분짜리 재생 티켓으로만 열린다. **그룹 멤버만** 볼 수 있고, 끝난 뒤 **30일이 지나면 자동으로 지운다.** 녹화한 방문자·동의한 참여자·호스트는 직접 지울 수 있다.
-- 얼굴 블러는 서버 자원이 많이 들어 하지 않는다. 촬영되는 집주인·세입자의 동의는 방문자가 확인하도록 동의 팝업에서 안내한다. (캡스톤 범위라 별도 법률 검토는 하지 않았다. 상용화하면 검토가 필요하다.)
+- 녹화 영상은 지금 호스트 기기가 조각으로 올리고, 서버가 **AES-256-GCM으로 암호화**해 DB에 둔다. 영상 주소는 그룹 멤버가 받은 30분짜리 재생 티켓으로만 열린다. **그룹 멤버만** 볼 수 있고, 끝난 뒤 **30일이 지나면 자동으로 지운다.** 녹화를 시작한 집보기 호스트·동의한 참여자·그룹 호스트는 직접 지울 수 있다.
+- 얼굴 블러는 서버 자원이 많이 들어 하지 않는다. 촬영되는 집주인·세입자의 동의는 호스트가 확인하도록 동의 팝업에서 안내한다. (캡스톤 범위라 별도 법률 검토는 하지 않았다. 상용화하면 검토가 필요하다.)
 - TURN은 **시간 제한 자격증명**을 발급하며, 할당은 10분 이상 끊김 없이 갱신되어야 한다.
 
 ### 6. 입지 분석 — 배리어프리 제외, 등급 기준 공개

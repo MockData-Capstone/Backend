@@ -14,6 +14,7 @@ import com.mockdata.zipfit.common.exception.ErrorCode;
 import com.mockdata.zipfit.support.ScenarioTestSupport;
 import com.mockdata.zipfit.support.TestSocket;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.List;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -66,13 +67,15 @@ class SignalingIntegrationTest extends ScenarioTestSupport {
 	}
 
 	@Test
-	@DisplayName("SIG-01~03 JOIN하면 기존 참여자와 방문자를 받고, SDP·ICE는 지정한 상대에게만 간다")
+	@DisplayName("SIG-01~03 JOIN하면 기존 참여자와 지금 호스트를 받고, SDP·ICE는 지정한 상대에게만 간다")
 	void joinAndRelay() throws Exception {
 		TestSocket visitor = joined(guest);
 		TestSocket viewer = connect(host);
 		viewer.send("{\"type\":\"JOIN\"}");
 		String joined = viewer.nextOfType("JOINED");
+		assertThat(JsonPath.<Integer>read(joined, "$.data.hostUserId")).isEqualTo(guestId.intValue());
 		assertThat(JsonPath.<Integer>read(joined, "$.data.visitorUserId")).isEqualTo(guestId.intValue());
+		assertThat(JsonPath.<List<Object>>read(joined, "$.data.mediaStates")).isEmpty();
 		assertThat(JsonPath.<List<Integer>>read(joined, "$.data.peers[*].userId")).containsExactly(guestId.intValue());
 		String peerJoined = visitor.nextOfType("PEER_JOINED");
 		assertThat(JsonPath.<Integer>read(peerJoined, "$.data.userId")).isEqualTo(hostId.intValue());
@@ -140,6 +143,107 @@ class SignalingIntegrationTest extends ScenarioTestSupport {
 		second.send("{\"type\":\"JOIN\"}");
 		assertThat(second.nextOfType("JOINED")).isNotNull();
 		assertThat(second.poll(Duration.ofMillis(200))).isNull();
+	}
+
+	@Test
+	@DisplayName("SIG-07 캠·마이크 상태는 다른 참여자에게 가고 나중에 들어온 사람은 JOINED로 받으며, 연결이 끝나면 잊고, 형식이 틀리면 오류다")
+	void mediaState() throws Exception {
+		TestSocket visitor = joined(guest);
+		TestSocket viewer = joined(host);
+		visitor.send("{\"type\":\"MEDIA_STATE\",\"data\":{\"camera\":true,\"mic\":false,\"device\":\"MOBILE\"}}");
+		String state = viewer.nextOfType("MEDIA_STATE");
+		assertThat(JsonPath.<Integer>read(state, "$.data.userId")).isEqualTo(guestId.intValue());
+		assertThat(JsonPath.<Boolean>read(state, "$.data.camera")).isTrue();
+		assertThat(JsonPath.<Boolean>read(state, "$.data.mic")).isFalse();
+		assertThat(JsonPath.<String>read(state, "$.data.device")).isEqualTo("MOBILE");
+		viewer.send("{\"type\":\"MEDIA_STATE\",\"data\":{\"camera\":false,\"mic\":true,\"device\":\"PC\"}}");
+		assertThat(JsonPath.<Integer>read(visitor.nextOfType("MEDIA_STATE"), "$.data.userId")).isEqualTo(hostId.intValue());
+
+		for (String wrong : List.of("{\"camera\":\"on\",\"mic\":true,\"device\":\"PC\"}",
+			"{\"camera\":true,\"mic\":true,\"device\":\"TV\"}", "{\"camera\":true,\"mic\":true}")) {
+			viewer.send("{\"type\":\"MEDIA_STATE\",\"data\":%s}".formatted(wrong));
+			assertThat(JsonPath.<String>read(viewer.nextOfType("ERROR"), "$.data.code"))
+				.isEqualTo(ErrorCode.INVALID_SOCKET_MESSAGE.name());
+		}
+		viewer.send("{\"type\":\"MEDIA_STATE\"}");
+		assertThat(JsonPath.<String>read(viewer.nextOfType("ERROR"), "$.data.code"))
+			.isEqualTo(ErrorCode.INVALID_SOCKET_MESSAGE.name());
+
+		mockMvc.perform(bearer(post("/api/tours/%d/participants?recordingConsent=true".formatted(tourId)), third));
+		TestSocket late = connect(third);
+		late.send("{\"type\":\"JOIN\"}");
+		String joined = late.nextOfType("JOINED");
+		assertThat(JsonPath.<List<Integer>>read(joined, "$.data.mediaStates[*].userId"))
+			.containsExactlyInAnyOrder(guestId.intValue(), hostId.intValue());
+		assertThat(JsonPath.<List<String>>read(joined, "$.data.mediaStates[?(@.userId == %d)].device".formatted(guestId)))
+			.containsExactly("MOBILE");
+
+		// 연결이 끝나면 그 사람의 상태를 잊는다. 다시 들어와 알리기 전에는 JOINED에 없다.
+		viewer.close();
+		visitor.nextOfType("PEER_LEFT");
+		joined(host);
+		TestSocket lateAgain = connect(third);
+		lateAgain.send("{\"type\":\"JOIN\"}");
+		assertThat(JsonPath.<List<Integer>>read(lateAgain.nextOfType("JOINED"), "$.data.mediaStates[*].userId"))
+			.containsExactly(guestId.intValue());
+	}
+
+	@Test
+	@DisplayName("TOUR-11 호스트 넘기기 요청은 대상에게만, 거절은 요청한 호스트에게만 가고, 넘어가면 모두 HOST_CHANGED를 받는다")
+	void hostHandoffMessages() throws Exception {
+		Long thirdId = userIdOf("third@zipfit.com");
+		mockMvc.perform(bearer(post("/api/tours/%d/participants?recordingConsent=true".formatted(tourId)), third));
+		TestSocket tourHost = joined(guest);
+		TestSocket target = joined(host);
+		TestSocket other = joined(third);
+		target.send("{\"type\":\"CONNECTION_STATE\",\"data\":{\"state\":\"CONNECTED\"}}");
+		tourHost.nextOfType("PEER_STATE");
+
+		requestHandoff();
+		String requested = target.nextOfType("HOST_HANDOFF_REQUESTED");
+		assertThat(JsonPath.<String>read(requested, "$.data.from.nickname")).isEqualTo("손님");
+		assertThat(JsonPath.<String>read(requested, "$.data.expiresAt")).isNotBlank();
+		mockMvc.perform(bearer(post("/api/tours/%d/host-handoff/reject".formatted(tourId)), host));
+		String rejected = tourHost.nextOfType("HOST_HANDOFF_REJECTED");
+		assertThat(JsonPath.<Integer>read(rejected, "$.data.target.userId")).isEqualTo(hostId.intValue());
+
+		requestHandoff();
+		target.nextOfType("HOST_HANDOFF_REQUESTED");
+		mockMvc.perform(bearer(post("/api/tours/%d/host-handoff/accept".formatted(tourId)), host));
+		assertThat(typesBefore(tourHost, "HOST_CHANGED")).doesNotContain("HOST_HANDOFF_REQUESTED");
+		assertThat(typesBefore(target, "HOST_CHANGED")).doesNotContain("HOST_HANDOFF_REJECTED");
+		List<String> otherTypes = typesBefore(other, "HOST_CHANGED");
+		assertThat(otherTypes).doesNotContain("HOST_HANDOFF_REQUESTED", "HOST_HANDOFF_REJECTED");
+		mockMvc.perform(bearer(get("/api/workspaces/%d/tours/current".formatted(workspaceId)), third))
+			.andExpect(jsonPath("$.tour.host.userId").value(hostId))
+			.andExpect(jsonPath("$.tour.participants[?(@.userId == %d)].role".formatted(thirdId)).value("VIEWER"));
+		// 넘긴 뒤 다시 접속하면 JOINED의 호스트도 바뀌어 있다.
+		TestSocket again = connect(third);
+		again.send("{\"type\":\"JOIN\"}");
+		String joined = again.nextOfType("JOINED");
+		assertThat(JsonPath.<Integer>read(joined, "$.data.hostUserId")).isEqualTo(hostId.intValue());
+		assertThat(JsonPath.<Integer>read(joined, "$.data.visitorUserId")).isEqualTo(hostId.intValue());
+	}
+
+	private void requestHandoff() throws Exception {
+		mockMvc.perform(json(bearer(post("/api/tours/%d/host-handoff".formatted(tourId)), guest),
+			"{\"targetUserId\":%d}".formatted(hostId)));
+	}
+
+	/** type 메시지가 올 때까지 받은 다른 메시지의 type. type 메시지의 내용도 확인한다(HOST_CHANGED). */
+	private List<String> typesBefore(TestSocket socket, String type) throws Exception {
+		List<String> types = new ArrayList<>();
+		while (true) {
+			String message = socket.next();
+			String received = JsonPath.read(message, "$.type");
+			if (received.equals(type)) {
+				assertThat(JsonPath.<Integer>read(message, "$.data.previousHostUserId")).isEqualTo(guestId.intValue());
+				assertThat(JsonPath.<Integer>read(message, "$.data.hostUserId")).isEqualTo(hostId.intValue());
+				assertThat(JsonPath.<String>read(message, "$.data.hostNickname")).isEqualTo("호스트");
+				return types;
+			}
+			types.add(received);
+		}
 	}
 
 	private TestSocket joined(String token) throws Exception {

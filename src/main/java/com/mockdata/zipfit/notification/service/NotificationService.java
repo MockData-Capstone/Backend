@@ -184,6 +184,25 @@ public class NotificationService {
 		return true;
 	}
 
+	/**
+	 * 집보기 대화 요약 푸시 (NOTI-01, 집보기 대화). 그 그룹의 읽지 않은 새 메시지 알림을 text 문구로 웹 푸시한다.
+	 * 누르면 그 새 메시지 알림처럼 그룹 대화로 간다. {@link #pushPending}과 같은 확인을 거친다.
+	 *
+	 * @return 확인을 통과해 푸시했으면 true (읽지 않은 새 메시지 알림이 없으면 false)
+	 */
+	@Transactional(propagation = Propagation.REQUIRES_NEW)
+	public boolean pushUnreadMessage(Long workspaceId, Long userId, String text) {
+		Notification notification = notificationRepository
+			.findFirstByUserIdAndWorkspaceIdAndTypeAndReadFalse(userId, workspaceId, NotificationType.NEW_MESSAGE)
+			.orElse(null);
+		if (notification == null || !memberRepository.existsByWorkspaceIdAndUserId(workspaceId, userId)
+			|| sessionRegistry.isConnected(userId)) {
+			return false;
+		}
+		push(userId, toResponses(List.of(notification)).getFirst().withMessage(truncate(text)));
+		return true;
+	}
+
 	/** @param push false면 접속 중이 아닌 사람에게 웹 푸시를 보내지 않는다 (새 메시지 알림은 묶어서 따로 보낸다) */
 	private void send(List<Notification> notifications, boolean push) {
 		List<NotificationResponse> responses = toResponses(notifications);

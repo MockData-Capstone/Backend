@@ -71,6 +71,22 @@ public class ChatNotificationScheduler {
 		pending.remove(new Key(workspaceId, userId));
 	}
 
+	/**
+	 * 집보기가 끝날 때 집보기 대화를 묶은 푸시 1번 (집보기 대화, 설계 9장 6번). 그 그룹의 읽지 않은 새 메시지 알림이 있을 때만 보낸다.
+	 * 보냈으면 그 사람의 대기 푸시를 지우고 같은 그룹 푸시 간격({@code min-interval})을 이때부터 센다.
+	 */
+	public void pushTourSummary(Long workspaceId, Long userId, String text, Instant now) {
+		Key key = new Key(workspaceId, userId);
+		try {
+			if (notificationService.pushUnreadMessage(workspaceId, userId, text)) {
+				pending.remove(key);
+				lastPushedAt.put(key, now);
+			}
+		} catch (RuntimeException e) {
+			log.warn("집보기 대화 푸시 실패: workspaceId={}, userId={}", workspaceId, userId, e);
+		}
+	}
+
 	@Scheduled(fixedDelayString = "${notification.chat.check-interval:30s}")
 	public void tick() {
 		check(Instant.now());

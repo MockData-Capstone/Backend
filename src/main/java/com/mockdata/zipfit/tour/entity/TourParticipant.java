@@ -81,4 +81,9 @@ public class TourParticipant {
 	public void changeState(ConnectionState state) {
 		this.connectionState = state;
 	}
+
+	/** TOUR-11 호스트를 넘기면 넘긴 사람은 VIEWER, 넘겨받은 사람은 VISITOR(지금 호스트)가 된다. */
+	public void changeRole(TourRole role) {
+		this.role = role;
+	}
 }
