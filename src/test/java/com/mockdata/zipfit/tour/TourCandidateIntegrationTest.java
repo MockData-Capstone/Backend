@@ -50,8 +50,7 @@ class TourCandidateIntegrationTest extends ScenarioTestSupport {
 		Long tourId = tourIdOf(startTour(scenario.guest(), "{\"candidateId\":%d}".formatted(candidateId))
 			.andExpect(status().isCreated())
 			.andExpect(jsonPath("$.tour.candidate.candidateId").value(candidateId))
-			.andExpect(jsonPath("$.tour.candidate.name").value(name))
-			.andExpect(jsonPath("$.tour.gameId").value((Object) null)));
+			.andExpect(jsonPath("$.tour.candidate.name").value(name)));
 		assertThat(tourStartedMessages(scenario.host())).containsExactly("손님님이 '%s' 실시간 투어를 시작했습니다.".formatted(name));
 		assertThat(tourStartedMessages(scenario.guest())).isEmpty();
 

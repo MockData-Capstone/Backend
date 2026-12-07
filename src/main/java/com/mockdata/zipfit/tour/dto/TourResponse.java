@@ -22,7 +22,6 @@ import java.util.List;
 public record TourResponse(
 	Long tourId,
 	Long workspaceId,
-	Long gameId,
 	TourCandidate candidate,
 	TourStatus status,
 	Visitor visitor,
