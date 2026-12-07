@@ -28,7 +28,7 @@
 | 프로필 이미지 변경 | PATCH | `/api/users/me/profile-image` | [AUTH-05] multipart `image`(jpg·png·webp, 5MB)로 프로필 이미지를 바꾸고, 비워 보내면 기본 이미지로 되돌린다. 형식이나 용량이 맞지 않으면 400을 반환한다. |
 | 소셜 계정 연동 (내 정보) | POST | `/api/users/me/social/{kakao\|google}` | [AUTH-08] 내 정보 화면에서 인증 코드와 비밀번호를 받아 소셜 계정을 연동한다. |
 | 닉네임 중복 확인 | GET | `/api/users/nickname-availability?nickname=` | [AUTH-01·05 보조] 닉네임 사용 가능 여부를 반환한다. 로그인하지 않아도 되며 가입과 정보 수정 화면에서 함께 쓴다. |
-| 회원 탈퇴 | DELETE | `/api/users/me` | [AUTH-06] 계정을 탈퇴 처리하고 모든 Workspace 멤버십, 토큰, 알림, 푸시 구독을 정리한다. 작성한 채팅은 내용을 지우고 `deleted: true`로 남긴다(NFR-016). 다른 멤버가 있는 Workspace의 호스트면 409이며 위임한 뒤에만 탈퇴할 수 있다. |
+| 회원 탈퇴 | DELETE | `/api/users/me` | [AUTH-06] 계정을 탈퇴 처리하고 모든 Workspace 멤버십, 토큰, 알림, 푸시 구독, 직접 녹화한 집보기 영상을 정리한다. 작성한 채팅은 내용을 지우고 `deleted: true`로 남긴다(NFR-016). 집보기·미니게임 참여 기록과 조건 수정 기록은 그때의 닉네임만 남기고 회원 ID는 `null`이 된다. 문의·분쟁 대응을 위해 이메일·로그인 방식·가입일·탈퇴일만 1년 보관한 뒤 지운다(NFR-016). 다른 멤버가 있는 Workspace의 호스트면 409이며 위임한 뒤에만 탈퇴할 수 있다. |
 
 ## workspace
 
