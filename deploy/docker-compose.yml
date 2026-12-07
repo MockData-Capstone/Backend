@@ -90,8 +90,10 @@ services:
       - -n
       - --log-file=stdout
       - --listening-port=3478
+      # 중계 포트 200개. 집보기 6명이 서로 음성·영상을 이으면 연결이 최대 15개(6×5÷2)이고, 연결마다 양쪽이 포트를 쓴다.
+      # 범위를 바꾸면 보안 그룹 zipfit-backend-sg의 UDP 인바운드도 같은 범위로 바꾼다 (deploy/README.md 1장).
       - --min-port=49160
-      - --max-port=49200
+      - --max-port=49359
       - --use-auth-secret
       - --static-auth-secret=${TURN_SECRET}
       - --realm=${DOMAIN}

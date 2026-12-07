@@ -111,7 +111,7 @@ DNS: Spaceship에 A 레코드 `db` → `3.38.18.55`.
 |---|---|
 | 인스턴스 | `zipfit-backend` (`i-07050950f9e4c87a2`), t4g.small (ARM, 2GB), Ubuntu 24.04, gp3 20GB 암호화 |
 | 탄력적 IP | **`3.38.18.55`** (서버를 껐다 켜도 바뀌지 않는다) |
-| 보안 그룹 | `zipfit-backend-sg` — TCP 80·443, TCP·UDP 3478, UDP 49160-49200. **SSH(22)는 열지 않는다** |
+| 보안 그룹 | `zipfit-backend-sg` — TCP 80·443, UDP 443, TCP·UDP 3478, UDP 49160-49359(TURN 중계, `docker-compose.yml`의 coturn `--min-port`·`--max-port`와 같게). **SSH(22)는 열지 않는다** |
 | IAM 역할 | `zipfit-backend-role` — `AmazonSSMManagedInstanceCore`만 (Session Manager 접속용) |
 | 기타 | IMDSv2만 허용, 종료 보호 켬, CPU 크레딧 standard (추가 요금 없음) |
 
