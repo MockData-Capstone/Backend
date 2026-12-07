@@ -64,6 +64,9 @@ services:
     env_file: ../../.zipfit-db-admin
     environment:
       ADMINER_DEFAULT_SERVER: ${DB_HOST:-}
+      # 이미지가 쓰는 PHP 내장 서버(php -S)는 기본으로 요청을 하나씩만 처리해서, 느린 요청 하나가 다른 팀원의 요청까지 막는다.
+      # 작업 프로세스를 4개 띄워 동시에 처리한다 (세션은 컨테이너 안 파일이라 프로세스끼리 공유된다).
+      PHP_CLI_SERVER_WORKERS: "4"
       # 외래 키를 번호 대신 이름으로 표시·선택, 저장 안 한 수정이 있으면 나가기 전에 확인, JSON 내보내기, 긴 글자는 큰 입력 칸
       ADMINER_PLUGINS: select-foreign edit-foreign before-unload dump-json edit-textarea
     volumes:
@@ -73,7 +76,8 @@ services:
       - ./adminer/zipfit-tree.php:/var/www/html/plugins-enabled/901-zipfit-tree.php:ro
       # zipfit 테마 (색·글꼴·표·버튼). Adminer가 adminer.css를 기본 스타일 위에 덮어쓴다
       - ./adminer/zipfit.css:/var/www/html/adminer.css:ro
-    mem_limit: 128m
+    # 작업 프로세스 4개 기준
+    mem_limit: 256m
 
   # TURN (WebRTC 중계). 이동통신망처럼 P2P가 막히는 환경에서 영상을 중계한다.
   # 백엔드가 coturn의 use-auth-secret 방식으로 시간 제한 자격증명을 발급한다 (IceServerIssuer).
@@ -86,8 +90,10 @@ services:
       - -n
       - --log-file=stdout
       - --listening-port=3478
+      # 중계 포트 200개. 집보기 6명이 서로 음성·영상을 이으면 연결이 최대 15개(6×5÷2)이고, 연결마다 양쪽이 포트를 쓴다.
+      # 범위를 바꾸면 보안 그룹 zipfit-backend-sg의 UDP 인바운드도 같은 범위로 바꾼다 (deploy/README.md 1장).
       - --min-port=49160
-      - --max-port=49200
+      - --max-port=49359
       - --use-auth-secret
       - --static-auth-secret=${TURN_SECRET}
       - --realm=${DOMAIN}

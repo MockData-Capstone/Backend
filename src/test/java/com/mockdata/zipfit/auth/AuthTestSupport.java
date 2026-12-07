@@ -79,11 +79,13 @@ public abstract class AuthTestSupport {
 	 * ID는 이어서 쓴다(TRUNCATE 기본값). 앞 테스트의 WebSocket 연결이 남아 있어도 새 회원·Workspace와 ID가 겹치지 않게 하기 위해서다.
 	 * 테스트가 끝난 뒤에도 서버가 마저 하는 작업(소켓 메시지 뒤 알림 기록 등)과 겹치면 PostgreSQL이 deadlock으로 TRUNCATE를 취소한다.
 	 * 그 작업이 끝나도록 잠깐 기다렸다가 다시 비운다(최대 3번).
+	 * Flyway 적용 기록(flyway_schema_history)은 데이터가 아니라 DB 구조의 기록이라 남긴다.
 	 */
 	@AfterEach
 	void cleanUp() throws InterruptedException {
 		List<String> tables = jdbcTemplate.queryForList(
-			"select table_name from information_schema.tables where table_schema = current_schema() and table_type = 'BASE TABLE'",
+			"select table_name from information_schema.tables where table_schema = current_schema() and table_type = 'BASE TABLE'"
+				+ " and table_name <> 'flyway_schema_history'",
 			String.class
 		);
 		if (tables.isEmpty()) {
