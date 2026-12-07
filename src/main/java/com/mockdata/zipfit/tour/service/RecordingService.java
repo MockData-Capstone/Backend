@@ -1,5 +1,6 @@
 package com.mockdata.zipfit.tour.service;
 
+import com.mockdata.zipfit.chat.service.ChatService;
 import com.mockdata.zipfit.common.event.UserWithdrawingEvent;
 import com.mockdata.zipfit.common.event.WorkspaceDeletingEvent;
 import com.mockdata.zipfit.common.exception.BusinessException;
@@ -7,6 +8,7 @@ import com.mockdata.zipfit.common.exception.ErrorCode;
 import com.mockdata.zipfit.tour.dto.RecordingRequests.ChunkResult;
 import com.mockdata.zipfit.tour.dto.RecordingRequests.SegmentResult;
 import com.mockdata.zipfit.tour.dto.RecordingRequests.TicketResult;
+import com.mockdata.zipfit.tour.dto.RecordingMessageResponse;
 import com.mockdata.zipfit.tour.dto.RecordingResponse;
 import com.mockdata.zipfit.tour.dto.TourResponse;
 import com.mockdata.zipfit.tour.entity.RecordingChunk;
@@ -73,6 +75,7 @@ public class RecordingService {
 	private final WorkspaceAccess workspaceAccess;
 	private final RecordingVault vault;
 	private final RecordingTicketService ticketService;
+	private final ChatService chatService;
 	private final ApplicationEventPublisher eventPublisher;
 	private final Duration retention;
 	private final Duration uploadGrace;
@@ -89,6 +92,7 @@ public class RecordingService {
 		WorkspaceAccess workspaceAccess,
 		RecordingVault vault,
 		RecordingTicketService ticketService,
+		ChatService chatService,
 		ApplicationEventPublisher eventPublisher,
 		@Value("${recording.retention:30d}") Duration retention,
 		@Value("${recording.upload-grace:2m}") Duration uploadGrace,
@@ -104,6 +108,7 @@ public class RecordingService {
 		this.workspaceAccess = workspaceAccess;
 		this.vault = vault;
 		this.ticketService = ticketService;
+		this.chatService = chatService;
 		this.eventPublisher = eventPublisher;
 		this.retention = retention;
 		this.uploadGrace = uploadGrace;
@@ -213,8 +218,26 @@ public class RecordingService {
 		Map<Long, List<RecordingSegment>> segments = segmentRepository.findAllByRecordingIdInOrderBySegmentNoAsc(recordingIds)
 			.stream()
 			.collect(Collectors.groupingBy(RecordingSegment::getRecordingId));
+		Map<Long, TourSession> tours = tourRepository.findAllById(recordings.stream().map(TourRecording::getTourId).toList())
+			.stream()
+			.collect(Collectors.toMap(TourSession::getId, t -> t));
 		return recordings.stream()
-			.map(r -> toResponse(r, consents.getOrDefault(r.getId(), List.of()), segments.getOrDefault(r.getId(), List.of())))
+			.map(r -> toResponse(r, candidateOf(tours.get(r.getTourId())), consents.getOrDefault(r.getId(), List.of()),
+				segments.getOrDefault(r.getId(), List.of())))
+			.toList();
+	}
+
+	/**
+	 * TOUR-08 다시보기 대화 (그룹 멤버, 다시 볼 수 있는 녹화). 그 집보기에서 보낸 메시지를 시간순으로,
+	 * 녹화 시작부터 지난 시간과 함께 준다. 영상 파일에는 넣지 않는다.
+	 */
+	@Transactional(readOnly = true)
+	public List<RecordingMessageResponse> getMessages(Long recordingId, Long userId) {
+		TourRecording recording = requirePlayable(recordingId, userId);
+		Instant start = recording.getStartedAt() == null ? recording.getRequestedAt() : recording.getStartedAt();
+		return chatService.getTourMessages(recording.getTourId()).stream()
+			.map(m -> new RecordingMessageResponse(m.messageId(), m.sender(), m.content(), m.deleted(), m.createdAt(),
+				Duration.between(start, m.createdAt()).toMillis()))
 			.toList();
 	}
 
@@ -458,16 +481,24 @@ public class RecordingService {
 	}
 
 	private RecordingResponse toResponse(TourRecording recording) {
-		return toResponse(recording, consentRepository.findAllByRecordingIdOrderByIdAsc(recording.getId()),
+		return toResponse(recording, candidateOf(tourRepository.findById(recording.getTourId()).orElse(null)),
+			consentRepository.findAllByRecordingIdOrderByIdAsc(recording.getId()),
 			segmentRepository.findAllByRecordingIdOrderBySegmentNoAsc(recording.getId()));
 	}
 
-	private static RecordingResponse toResponse(TourRecording r, List<RecordingConsent> consents,
-		List<RecordingSegment> segments) {
+	/** A7 녹화 목록에 보여 줄 본 후보지. 투어를 시작할 때 저장한 ID와 이름이다 (후보지가 지워져도 남음). */
+	private static TourResponse.TourCandidate candidateOf(TourSession tour) {
+		return tour == null || tour.getCandidateId() == null ? null
+			: new TourResponse.TourCandidate(tour.getCandidateId(), tour.getCandidateName());
+	}
+
+	private static RecordingResponse toResponse(TourRecording r, TourResponse.TourCandidate candidate,
+		List<RecordingConsent> consents, List<RecordingSegment> segments) {
 		return new RecordingResponse(
 			r.getId(),
 			r.getTourId(),
 			r.getWorkspaceId(),
+			candidate,
 			r.getStatus(),
 			new TourResponse.Visitor(r.getRecorderUserId(), r.getRecorderNickname()),
 			PURPOSE,

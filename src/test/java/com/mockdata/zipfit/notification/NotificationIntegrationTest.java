@@ -300,6 +300,69 @@ class NotificationIntegrationTest extends ScenarioTestSupport {
 		subscribe(host, " ").andExpect(status().isBadRequest());
 	}
 
+	@Test
+	@DisplayName("집보기 대화는 참여 중인 사람에게 알리지 않고, 웹 푸시는 집보기가 끝날 때 참여하지 않은 멤버에게 1번 보낸다")
+	void tourChatPushOnceAtEnd() throws Exception {
+		TourRoom room = tourRoom("집보기대화방");
+		subscribe(room.third(), "https://push.example/third").andExpect(status().isCreated());
+		subscribe(room.guest(), "https://push.example/guest").andExpect(status().isCreated());
+		Instant start = Instant.now();
+
+		chatService.send(room.workspaceId(), room.guestId(), "t-1", "창문 크다", room.tourId());
+		chatService.send(room.workspaceId(), room.guestId(), "t-2", "월세 55래", room.tourId());
+
+		// 지금 참여 중인 호스트는 알림이 없고, 참여하지 않은 셋째는 알림함에 바로 남는다.
+		assertThat(unreadMessageCount(room.hostId(), room.workspaceId())).isZero();
+		assertThat(unreadMessageCount(room.thirdId(), room.workspaceId())).isEqualTo(2);
+		// 집보기 대화는 2분 조용해져도 묶음 푸시로 보내지 않는다.
+		chatNotifications.check(start.plus(Duration.ofMinutes(3)));
+		verify(webPushSender, never()).send(any(), any());
+
+		// 나간 참여자는 그 뒤 메시지를 알림함으로 받지만, 한 번 참여했으므로 끝날 때 푸시는 받지 않는다.
+		mockMvc.perform(bearer(delete("/api/tours/%d/participants/me".formatted(room.tourId())), room.guest()))
+			.andExpect(status().isNoContent());
+		chatService.send(room.workspaceId(), room.hostId(), "t-3", "다 봤다", room.tourId());
+		assertThat(unreadMessageCount(room.guestId(), room.workspaceId())).isEqualTo(1);
+		// 그룹 화면에서 보낸 메시지는 셋째에게 묶음 푸시 대기를 만든다. 끝날 때 요약 푸시를 보내면 이 대기는 지운다.
+		chatService.send(room.workspaceId(), room.hostId(), "g-1", "곧 끝나");
+
+		mockMvc.perform(bearer(delete("/api/tours/" + room.tourId()), room.host())).andExpect(status().isNoContent());
+		verify(webPushSender, times(1)).send(any(), any());
+		verify(webPushSender).send(argThat(s -> s.getEndpoint().equals("https://push.example/third")),
+			argThat(n -> n.message().equals("호스트님의 집보기 대화가 3개 있습니다.") && n.type() == NotificationType.NEW_MESSAGE));
+
+		// 요약 푸시를 받은 셋째에게는 같은 그룹 묶음 푸시를 다시 보내지 않는다(푸시 간격 5분이 지나도). 나간 손님은 묶음 푸시를 받는다.
+		Instant ended = Instant.now();
+		chatNotifications.check(ended.plus(Duration.ofMinutes(3)));
+		chatNotifications.check(ended.plus(Duration.ofMinutes(6)));
+		verify(webPushSender, times(1)).send(argThat(s -> s.getEndpoint().equals("https://push.example/third")), any());
+		verify(webPushSender).send(argThat(s -> s.getEndpoint().equals("https://push.example/guest")),
+			argThat(n -> n.message().equals("새 메시지가 2개 있습니다.")));
+		verify(webPushSender, times(2)).send(any(), any());
+	}
+
+	@Test
+	@DisplayName("집보기 대화가 없거나, 새 메시지 알림을 읽었거나, 그룹 화면을 보고 있으면 끝날 때 푸시를 보내지 않는다")
+	void tourChatPushSkipped() throws Exception {
+		TourRoom room = tourRoom("요약생략방");
+		// 투어 시작 알림(TOUR_STARTED)은 바로 푸시하므로 새 메시지 알림 푸시만 본다.
+		subscribe(room.third(), "https://push.example/third").andExpect(status().isCreated());
+		mockMvc.perform(bearer(delete("/api/tours/" + room.tourId()), room.host())).andExpect(status().isNoContent());
+		verify(webPushSender, never()).send(any(), argThat(n -> n.type() == NotificationType.NEW_MESSAGE));
+
+		Long read = startTour(room.host(), room.workspaceId());
+		chatService.send(room.workspaceId(), room.hostId(), "t-1", "안녕", read);
+		mockMvc.perform(bearer(patch("/api/notifications/read-all"), room.third())).andExpect(status().isOk());
+		mockMvc.perform(bearer(delete("/api/tours/" + read), room.host())).andExpect(status().isNoContent());
+		verify(webPushSender, never()).send(any(), argThat(n -> n.type() == NotificationType.NEW_MESSAGE));
+
+		Long watched = startTour(room.host(), room.workspaceId());
+		chatService.send(room.workspaceId(), room.hostId(), "t-2", "보고 있어?", watched);
+		doReturn(true).when(workspaceSessions).isConnected(eq(room.workspaceId()), eq(room.thirdId()));
+		mockMvc.perform(bearer(delete("/api/tours/" + watched), room.host())).andExpect(status().isNoContent());
+		verify(webPushSender, never()).send(any(), argThat(n -> n.type() == NotificationType.NEW_MESSAGE));
+	}
+
 	private ResultActions notifications(String token) throws Exception {
 		return mockMvc.perform(bearer(get("/api/notifications"), token)).andExpect(status().isOk());
 	}
@@ -332,5 +395,34 @@ class NotificationIntegrationTest extends ScenarioTestSupport {
 	}
 
 	private record ChatRoom(String host, Long hostId, Long guestId, Long workspaceId) {
+	}
+
+	/** 호스트가 시작하고 손님이 참여한 집보기가 있는 그룹. 셋째는 참여하지 않는다. 구독은 테스트가 정한다. */
+	private TourRoom tourRoom(String name) throws Exception {
+		String host = signupLocal("host@zipfit.com", "password1", "호스트").accessToken();
+		Long workspaceId = createWorkspace(host, name);
+		String guest = joinMember(host, workspaceId, "guest@zipfit.com", "손님");
+		String third = joinMember(host, workspaceId, "third@zipfit.com", "셋째");
+		Long tourId = startTour(host, workspaceId);
+		mockMvc.perform(bearer(post("/api/tours/%d/participants?recordingConsent=true".formatted(tourId)), guest))
+			.andExpect(status().isCreated());
+		return new TourRoom(host, guest, third, userIdOf("host@zipfit.com"), userIdOf("guest@zipfit.com"),
+			userIdOf("third@zipfit.com"), workspaceId, tourId);
+	}
+
+	private Long startTour(String token, Long workspaceId) throws Exception {
+		String body = mockMvc.perform(bearer(post("/api/workspaces/%d/tours".formatted(workspaceId)), token))
+			.andExpect(status().isCreated())
+			.andReturn().getResponse().getContentAsString();
+		return ((Number) JsonPath.read(body, "$.tour.tourId")).longValue();
+	}
+
+	private int unreadMessageCount(Long userId, Long workspaceId) {
+		return notificationRepository.findFirstByUserIdAndWorkspaceIdAndTypeAndReadFalse(userId, workspaceId,
+			NotificationType.NEW_MESSAGE).map(Notification::getCount).orElse(0);
+	}
+
+	private record TourRoom(String host, String guest, String third, Long hostId, Long guestId, Long thirdId,
+		Long workspaceId, Long tourId) {
 	}
 }

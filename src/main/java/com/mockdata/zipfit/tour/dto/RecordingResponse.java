@@ -9,6 +9,7 @@ import java.util.List;
 /**
  * 투어 녹화 (TOUR-07~09). 동의 팝업은 purpose·retentionDays를 그대로 보여 준다.
  *
+ * @param candidate 녹화한 집보기에서 본 후보지 (후보지 없이 시작했으면 null). 녹화 목록에 이름을 보여 준다
  * @param recorder  투어를 시작한 사람 (첫 구간 녹화자)
  * @param mimeType  첫 구간의 녹화 형식 (첫 구간을 열기 전에는 null)
  * @param chunkCount 모든 구간의 조각 수
@@ -22,6 +23,7 @@ public record RecordingResponse(
 	Long recordingId,
 	Long tourId,
 	Long workspaceId,
+	TourResponse.TourCandidate candidate,
 	RecordingStatus status,
 	TourResponse.Visitor recorder,
 	String purpose,

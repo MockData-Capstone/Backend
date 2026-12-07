@@ -11,6 +11,7 @@ import com.mockdata.zipfit.notification.entity.Notification;
 import com.mockdata.zipfit.notification.entity.NotificationType;
 import com.mockdata.zipfit.recommendation.service.RecommendationService;
 import com.mockdata.zipfit.tour.dto.TourResponse;
+import com.mockdata.zipfit.tour.service.TourEvent;
 import com.mockdata.zipfit.tour.service.TourService;
 import com.mockdata.zipfit.workspace.dto.MemberResponse;
 import com.mockdata.zipfit.workspace.repository.WorkspaceMemberRepository;
@@ -18,6 +19,7 @@ import com.mockdata.zipfit.workspace.service.WorkspaceEventTypes;
 import java.time.Instant;
 import java.util.List;
 import java.util.Objects;
+import java.util.Set;
 import java.util.function.IntFunction;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -29,6 +31,7 @@ import org.springframework.transaction.event.TransactionalEventListener;
  * 행위를 한 본인에게는 보내지 않고(제안), 지금 멤버에게만 보낸다.
  * 알림이 실패해도 원래 요청에는 영향을 주지 않는다.
  * 새 메시지 알림의 웹 푸시는 {@link ChatNotificationScheduler}가 묶어서 보낸다.
+ * 집보기 대화는 집보기에 참여 중인 사람에게 알리지 않고, 웹 푸시는 집보기가 끝날 때 참여하지 않은 멤버에게 1번 보낸다.
  */
 @Slf4j
 @Component
@@ -39,6 +42,8 @@ public class NotificationTrigger {
 	private final WorkspaceMemberRepository memberRepository;
 	private final WorkspaceSessionRegistry workspaceSessions;
 	private final ChatNotificationScheduler chatNotifications;
+	private final TourService tourService;
+	private final ChatService chatService;
 
 	@TransactionalEventListener(fallbackExecution = true)
 	public void onWorkspaceEvent(WorkspaceEvent event) {
@@ -51,15 +56,21 @@ public class NotificationTrigger {
 				}
 				case ChatService.CHAT_MESSAGE -> {
 					ChatMessageResponse message = (ChatMessageResponse) event.data();
+					// 집보기 대화는 지금 그 집보기를 보고 있는 참여자에게 알리지 않는다.
+					Set<Long> watching = message.tour() == null ? Set.of()
+						: tourService.participantUserIds(message.tour().tourId(), true);
 					// 알림함과 앱 안 배지는 바로, 웹 푸시는 묶어서 보낸다.
 					List<Notification> saved = record(event, NotificationType.NEW_MESSAGE,
 						message.sender() == null ? null : message.sender().userId(),
-						count -> "새 메시지가 %d개 있습니다.".formatted(count), null, true);
+						count -> "새 메시지가 %d개 있습니다.".formatted(count), null, true, watching);
 					if (!saved.isEmpty()) {
 						notificationService.deliverInApp(saved);
 					}
-					chatNotifications.onChatMessage(event.workspaceId(), saved, Instant.now());
+					// 집보기 대화의 푸시는 집보기가 끝날 때 보낸다(TOUR_ENDED). 대화가 이어지는 중이라는 것만 남긴다.
+					chatNotifications.onChatMessage(event.workspaceId(), message.tour() == null ? saved : List.of(),
+						Instant.now());
 				}
+				case TourService.TOUR_ENDED -> notifyTourChat(event.workspaceId(), ((TourEvent.TourEnded) event.data()).tourId());
 				case WorkspaceEventTypes.MEMBER_ONLINE -> {
 					MemberOnlineChanged online = (MemberOnlineChanged) event.data();
 					chatNotifications.onWorkspaceOpened(event.workspaceId(), online.userId());
@@ -104,10 +115,38 @@ public class NotificationTrigger {
 	private List<Notification> record(
 		WorkspaceEvent event, NotificationType type, Long actorId, IntFunction<String> message, Long targetId, boolean skipViewers
 	) {
+		return record(event, type, actorId, message, targetId, skipViewers, Set.of());
+	}
+
+	/** @param excluded 받지 않을 회원 (집보기 대화를 보고 있는 참여자) */
+	private List<Notification> record(
+		WorkspaceEvent event, NotificationType type, Long actorId, IntFunction<String> message, Long targetId, boolean skipViewers,
+		Set<Long> excluded
+	) {
 		List<Long> recipients = memberRepository.findUserIdsByWorkspaceId(event.workspaceId()).stream()
 			.filter(userId -> !Objects.equals(userId, actorId))
+			.filter(userId -> !excluded.contains(userId))
 			.filter(userId -> !skipViewers || !workspaceSessions.isConnected(event.workspaceId(), userId))
 			.toList();
 		return notificationService.record(event.workspaceId(), type, recipients, message, targetId);
+	}
+
+	/**
+	 * 집보기가 끝나면 집보기에 한 번도 참여하지 않은 멤버에게 "지민님의 집보기 대화가 n개 있습니다." 웹 푸시를 1번 보낸다.
+	 * 알림함 기록은 메시지마다 이미 남았다. 지금 그룹 화면을 보고 있거나 새 메시지 알림을 이미 읽었으면 보내지 않는다.
+	 */
+	private void notifyTourChat(Long workspaceId, Long tourId) {
+		long count = chatService.countTourMessages(tourId);
+		if (count == 0) {
+			return;
+		}
+		String text = "%s님의 집보기 대화가 %d개 있습니다.".formatted(
+			tourService.findVisitorNickname(tourId).orElse("멤버"), count);
+		Set<Long> joined = tourService.participantUserIds(tourId, false);
+		Instant now = Instant.now();
+		memberRepository.findUserIdsByWorkspaceId(workspaceId).stream()
+			.filter(userId -> !joined.contains(userId))
+			.filter(userId -> !workspaceSessions.isConnected(workspaceId, userId))
+			.forEach(userId -> chatNotifications.pushTourSummary(workspaceId, userId, text, now));
 	}
 }
