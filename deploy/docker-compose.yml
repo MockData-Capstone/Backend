@@ -64,8 +64,12 @@ services:
     env_file: ../../.zipfit-db-admin
     environment:
       ADMINER_DEFAULT_SERVER: ${DB_HOST:-}
-      # 외래 키를 번호 대신 이름으로 표시·선택, 저장 안 한 수정이 있으면 나가기 전에 확인, JSON 내보내기, 긴 글자는 큰 입력 칸
-      ADMINER_PLUGINS: select-foreign edit-foreign before-unload dump-json edit-textarea
+      # 이미지가 쓰는 PHP 내장 서버(php -S)는 기본으로 요청을 하나씩만 처리해서, 여러 명이 같이 쓰면 서로 기다리다 멈춘다.
+      # 작업 프로세스를 4개 띄워 동시에 처리한다 (세션은 컨테이너 안 파일이라 프로세스끼리 공유된다).
+      PHP_CLI_SERVER_WORKERS: "4"
+      # 외래 키를 번호 대신 이름으로 표시·선택, 저장 안 한 수정이 있으면 나가기 전에 확인, JSON 내보내기, 긴 글자는 큰 입력 칸,
+      # login-reverse-proxy: 모든 요청이 caddy를 거쳐 같은 IP로 보이므로, 로그인 실패 제한을 X-Forwarded-For(실제 사용자 IP) 기준으로 센다
+      ADMINER_PLUGINS: select-foreign edit-foreign before-unload dump-json edit-textarea login-reverse-proxy
     volumes:
       # 자동 로그인 · zipfit DB만 표시
       - ./adminer/zipfit-team.php:/var/www/html/plugins-enabled/900-zipfit-team.php:ro
@@ -73,7 +77,8 @@ services:
       - ./adminer/zipfit-tree.php:/var/www/html/plugins-enabled/901-zipfit-tree.php:ro
       # zipfit 테마 (색·글꼴·표·버튼). Adminer가 adminer.css를 기본 스타일 위에 덮어쓴다
       - ./adminer/zipfit.css:/var/www/html/adminer.css:ro
-    mem_limit: 128m
+    # 작업 프로세스 4개 기준
+    mem_limit: 256m
 
   # TURN (WebRTC 중계). 이동통신망처럼 P2P가 막히는 환경에서 영상을 중계한다.
   # 백엔드가 coturn의 use-auth-secret 방식으로 시간 제한 자격증명을 발급한다 (IceServerIssuer).
