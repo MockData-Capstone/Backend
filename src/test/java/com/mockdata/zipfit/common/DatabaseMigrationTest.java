@@ -3,6 +3,7 @@ package com.mockdata.zipfit.common;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.mockdata.zipfit.auth.AuthTestSupport;
+import java.util.Map;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -26,6 +27,26 @@ class DatabaseMigrationTest extends AuthTestSupport {
 	}
 
 	@Test
+	@DisplayName("V2: ID로만 들고 있던 관계에 외래 키가 걸린다 (탈퇴해도 남기는 기록은 SET NULL, 녹화 조각은 CASCADE)")
+	void foreignKeys() {
+		assertThat(jdbcTemplate.queryForObject(
+			"select count(*) from flyway_schema_history where version = '2' and success", Integer.class)).isEqualTo(1);
+
+		Map<String, String> setNull = Map.of(
+			"tour_session", "visitor_user_id", "mini_game", "started_by_user_id", "mini_game_participant", "user_id",
+			"mini_game_choice", "user_id", "tour_participant", "user_id", "recording_consent", "user_id",
+			"house_condition", "last_modified_by_user_id");
+		setNull.forEach((table, column) -> {
+			assertThat(deleteRule(table, column)).as(table + "." + column).isEqualTo("SET NULL");
+			assertThat(nullable(table, column)).as(table + "." + column).isEqualTo("YES");
+		});
+		assertThat(deleteRule("recording_chunk", "recording_id")).isEqualTo("CASCADE");
+		assertThat(deleteRule("recording_segment", "recording_id")).isEqualTo("CASCADE");
+		assertThat(deleteRule("notification", "user_id")).isEqualTo("NO ACTION");
+		assertThat(deleteRule("tour_recording", "tour_id")).isEqualTo("NO ACTION");
+	}
+
+	@Test
 	@DisplayName("TOUR-10 미니게임 없이 시작한 투어는 game_id가 비어 있어도 된다")
 	void tourGameIdIsNullable() {
 		assertThat(nullable("tour_session", "game_id")).isEqualTo("YES");
@@ -44,6 +65,15 @@ class DatabaseMigrationTest extends AuthTestSupport {
 			"select data_type from information_schema.columns"
 				+ " where table_schema = current_schema() and table_name = 'recording_chunk' and column_name = 'data'",
 			String.class)).isEqualTo("bytea");
+	}
+
+	/** 그 컬럼에 걸린 외래 키의 ON DELETE 규칙. 외래 키가 없으면 null */
+	private String deleteRule(String table, String column) {
+		return jdbcTemplate.query(
+			"select rc.delete_rule from information_schema.referential_constraints rc"
+				+ " join information_schema.key_column_usage k on k.constraint_name = rc.constraint_name and k.constraint_schema = rc.constraint_schema"
+				+ " where k.table_schema = current_schema() and k.table_name = ? and k.column_name = ?",
+			rs -> rs.next() ? rs.getString(1) : null, table, column);
 	}
 
 	private String nullable(String table, String column) {

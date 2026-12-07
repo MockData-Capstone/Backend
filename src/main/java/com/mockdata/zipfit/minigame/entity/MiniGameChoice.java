@@ -38,7 +38,8 @@ public class MiniGameChoice {
 	@Column(name = "round_no", nullable = false)
 	private int roundNo;
 
-	@Column(name = "user_id", nullable = false)
+	// 회원이 탈퇴하면 비워진다(DB ON DELETE SET NULL). 그때의 닉네임은 그대로 남는다.
+	@Column(name = "user_id")
 	private Long userId;
 
 	@Enumerated(EnumType.STRING)

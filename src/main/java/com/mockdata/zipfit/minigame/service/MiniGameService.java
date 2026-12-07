@@ -136,7 +136,7 @@ public class MiniGameService {
 			throw new BusinessException(ErrorCode.WRONG_GAME_TYPE);
 		}
 		List<MiniGameParticipant> playing = playing(game);
-		if (!game.getStartedByUserId().equals(userId) && playing.stream().noneMatch(p -> p.getUserId().equals(userId))) {
+		if (!userId.equals(game.getStartedByUserId()) && playing.stream().noneMatch(p -> userId.equals(p.getUserId()))) {
 			throw new BusinessException(ErrorCode.NOT_GAME_PLAYER);
 		}
 		finish(game, playing.get(ThreadLocalRandom.current().nextInt(playing.size())));
@@ -151,7 +151,7 @@ public class MiniGameService {
 			throw new BusinessException(ErrorCode.WRONG_GAME_TYPE);
 		}
 		List<MiniGameParticipant> playing = playing(game);
-		if (playing.stream().noneMatch(p -> p.getUserId().equals(userId))) {
+		if (playing.stream().noneMatch(p -> userId.equals(p.getUserId()))) {
 			throw new BusinessException(ErrorCode.NOT_GAME_PLAYER);
 		}
 		if (roundNo != game.getCurrentRound()) {
@@ -170,7 +170,7 @@ public class MiniGameService {
 	@Transactional
 	public GameResponse abort(Long gameId, Long userId) {
 		MiniGame game = lockInProgress(gameId, userId);
-		if (!game.getStartedByUserId().equals(userId)) {
+		if (!userId.equals(game.getStartedByUserId())) {
 			throw new BusinessException(ErrorCode.NOT_GAME_STARTER);
 		}
 		abort(game, AbortReason.STOPPED_BY_STARTER);
@@ -233,7 +233,7 @@ public class MiniGameService {
 	public void removePlayer(Long gameId, Long userId) {
 		gameRepository.findForUpdate(gameId).filter(MiniGame::isInProgress).ifPresent(game -> {
 			List<MiniGameParticipant> playing = playing(game);
-			Optional<MiniGameParticipant> leaving = playing.stream().filter(p -> p.getUserId().equals(userId)).findFirst();
+			Optional<MiniGameParticipant> leaving = playing.stream().filter(p -> userId.equals(p.getUserId())).findFirst();
 			if (leaving.isEmpty()) {
 				return;
 			}
