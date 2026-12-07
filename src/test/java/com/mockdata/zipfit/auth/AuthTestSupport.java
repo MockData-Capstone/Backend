@@ -24,6 +24,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.dao.PessimisticLockingFailureException;
 import org.springframework.http.HttpHeaders;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.http.MediaType;
@@ -76,15 +77,29 @@ public abstract class AuthTestSupport {
 	 * 도메인이 늘어도 고치지 않도록 모든 테이블을 비운다. (PostgreSQL)
 	 * 한 문장으로 모든 테이블을 비워 외래 키 순서를 신경 쓰지 않는다.
 	 * ID는 이어서 쓴다(TRUNCATE 기본값). 앞 테스트의 WebSocket 연결이 남아 있어도 새 회원·Workspace와 ID가 겹치지 않게 하기 위해서다.
+	 * 테스트가 끝난 뒤에도 서버가 마저 하는 작업(소켓 메시지 뒤 알림 기록 등)과 겹치면 PostgreSQL이 deadlock으로 TRUNCATE를 취소한다.
+	 * 그 작업이 끝나도록 잠깐 기다렸다가 다시 비운다(최대 3번).
 	 */
 	@AfterEach
-	void cleanUp() {
+	void cleanUp() throws InterruptedException {
 		List<String> tables = jdbcTemplate.queryForList(
 			"select table_name from information_schema.tables where table_schema = current_schema() and table_type = 'BASE TABLE'",
 			String.class
 		);
-		if (!tables.isEmpty()) {
-			jdbcTemplate.execute("truncate table " + String.join(", ", tables.stream().map(t -> "\"" + t + "\"").toList()));
+		if (tables.isEmpty()) {
+			return;
+		}
+		String truncate = "truncate table " + String.join(", ", tables.stream().map(t -> "\"" + t + "\"").toList());
+		for (int attempt = 1; ; attempt++) {
+			try {
+				jdbcTemplate.execute(truncate);
+				return;
+			} catch (PessimisticLockingFailureException e) {
+				if (attempt == 3) {
+					throw e;
+				}
+				Thread.sleep(200);
+			}
 		}
 	}
 
