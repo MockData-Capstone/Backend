@@ -33,8 +33,7 @@ class DatabaseMigrationTest extends AuthTestSupport {
 			"select count(*) from flyway_schema_history where version = '2' and success", Integer.class)).isEqualTo(1);
 
 		Map<String, String> setNull = Map.of(
-			"tour_session", "visitor_user_id", "mini_game", "started_by_user_id", "mini_game_participant", "user_id",
-			"mini_game_choice", "user_id", "tour_participant", "user_id", "recording_consent", "user_id",
+			"tour_session", "visitor_user_id", "tour_participant", "user_id", "recording_consent", "user_id",
 			"house_condition", "last_modified_by_user_id");
 		setNull.forEach((table, column) -> {
 			assertThat(deleteRule(table, column)).as(table + "." + column).isEqualTo("SET NULL");
@@ -47,9 +46,12 @@ class DatabaseMigrationTest extends AuthTestSupport {
 	}
 
 	@Test
-	@DisplayName("TOUR-10 미니게임 없이 시작한 투어는 game_id가 비어 있어도 된다")
-	void tourGameIdIsNullable() {
-		assertThat(nullable("tour_session", "game_id")).isEqualTo("YES");
+	@DisplayName("V4: 미니게임 테이블과 투어의 game_id 칸이 없다")
+	void miniGameDropped() {
+		assertThat(jdbcTemplate.queryForObject(
+			"select count(*) from information_schema.columns where table_schema = current_schema()"
+				+ " and (table_name like 'mini_game%' or (table_name = 'tour_session' and column_name = 'game_id'))",
+			Integer.class)).isZero();
 	}
 
 	@Test
