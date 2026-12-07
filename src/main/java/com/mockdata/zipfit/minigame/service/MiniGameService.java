@@ -27,7 +27,7 @@ import com.mockdata.zipfit.workspace.service.WorkspaceAccess;
 import com.mockdata.zipfit.workspace.service.WorkspaceEventTypes;
 import java.time.Duration;
 import java.time.Instant;
-import java.util.LinkedHashMap;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -289,7 +289,9 @@ public class MiniGameService {
 	 */
 	private void resolveIfComplete(MiniGame game, List<MiniGameParticipant> playing) {
 		int roundNo = game.getCurrentRound();
+		// 탈퇴한 회원의 선택은 회원 ID가 비어 있고 더는 판정에 들지 않는다
 		Map<Long, MiniGameChoice> choices = choiceRepository.findAllByGameIdAndRoundNo(game.getId(), roundNo).stream()
+			.filter(c -> c.getUserId() != null)
 			.collect(Collectors.toMap(MiniGameChoice::getUserId, Function.identity()));
 		List<MiniGameParticipant> active = playing.stream().filter(MiniGameParticipant::isPlaying).toList();
 		if (!active.stream().allMatch(p -> choices.containsKey(p.getUserId()))) {
@@ -300,7 +302,7 @@ public class MiniGameService {
 		active.stream().filter(p -> !survivors.contains(p)).forEach(p -> p.eliminate(roundNo));
 		List<Long> survivorIds = survivors.stream().map(MiniGameParticipant::getUserId).toList();
 		publish(game, GameEvents.ROUND_RESULT, new GameEvents.RoundResult(game.getId(),
-			toRound(roundNo, choices.values().stream().toList(), participantsById(game)), survivorIds));
+			toRound(roundNo, choices.values().stream().toList(), participantsOf(game)), survivorIds));
 		if (survivors.size() == 1) {
 			finish(game, survivors.getFirst());
 		} else {
@@ -356,9 +358,8 @@ public class MiniGameService {
 	}
 
 	/** 참가 순서(ID 순)를 유지한다. 응답의 participants 순서가 이 순서를 따른다. */
-	private Map<Long, MiniGameParticipant> participantsById(MiniGame game) {
-		return participantRepository.findAllByGameIdOrderByIdAsc(game.getId()).stream()
-			.collect(Collectors.toMap(MiniGameParticipant::getUserId, Function.identity(), (a, b) -> a, LinkedHashMap::new));
+	private List<MiniGameParticipant> participantsOf(MiniGame game) {
+		return participantRepository.findAllByGameIdOrderByIdAsc(game.getId());
 	}
 
 	private void publish(MiniGame game, String type, Object data) {
@@ -366,7 +367,7 @@ public class MiniGameService {
 	}
 
 	private GameResponse toResponse(MiniGame game) {
-		Map<Long, MiniGameParticipant> participants = participantsById(game);
+		List<MiniGameParticipant> participants = participantsOf(game);
 		List<MiniGameChoice> choices = choiceRepository.findAllByGameIdOrderByRoundNoAscIdAsc(game.getId());
 		// 진행 중인 라운드에서 무엇을 냈는지는 판정이 끝나야 공개한다.
 		int lastResolvedRound = game.getStatus() == GameStatus.FINISHED ? game.getCurrentRound() : game.getCurrentRound() - 1;
@@ -387,22 +388,29 @@ public class MiniGameService {
 			game.getVisitorRule(),
 			game.getStatus(),
 			new GameResponse.Player(game.getStartedByUserId(), game.getStartedByNickname()),
-			participants.values().stream()
+			participants.stream()
 				.map(p -> new GameResponse.Participant(p.getUserId(), p.getNickname(), p.getStatus(), p.getOutRound()))
 				.toList(),
 			game.getCurrentRound(),
 			game.getRoundDeadline(),
 			submitted,
 			rounds,
-			game.getVisitorUserId() == null ? null : new GameResponse.Player(game.getVisitorUserId(), game.getVisitorNickname()),
+			// 방문자가 탈퇴하면 ID만 비고 닉네임은 남는다. 결과가 없을 때만 null
+			game.getVisitorNickname() == null ? null : new GameResponse.Player(game.getVisitorUserId(), game.getVisitorNickname()),
 			game.getAbortReason(),
 			game.getStartedAt(),
 			game.getFinishedAt()
 		);
 	}
 
-	private static GameResponse.Round toRound(int roundNo, List<MiniGameChoice> choices, Map<Long, MiniGameParticipant> participants) {
-		List<Long> eliminated = participants.values().stream()
+	/**
+	 * 탈퇴한 참가자는 회원 ID가 비어(null) 서로 구분할 수 없다. 그래서 닉네임은 남아 있는 회원끼리만 맞추고,
+	 * 탈퇴한 회원이 낸 선택은 닉네임 없이(null) 보낸다.
+	 */
+	private static GameResponse.Round toRound(int roundNo, List<MiniGameChoice> choices, List<MiniGameParticipant> participants) {
+		Map<Long, String> nicknames = new HashMap<>();
+		participants.stream().filter(p -> p.getUserId() != null).forEach(p -> nicknames.put(p.getUserId(), p.getNickname()));
+		List<Long> eliminated = participants.stream()
 			.filter(p -> p.getStatus() == PlayerStatus.ELIMINATED)
 			.filter(p -> p.getOutRound() != null && p.getOutRound() == roundNo)
 			.map(MiniGameParticipant::getUserId)
@@ -411,8 +419,8 @@ public class MiniGameService {
 			roundNo,
 			eliminated.isEmpty(),
 			choices.stream()
-				.map(c -> new GameResponse.Choice(c.getUserId(), participants.containsKey(c.getUserId())
-					? participants.get(c.getUserId()).getNickname() : null, c.getHand(), c.isAuto()))
+				.map(c -> new GameResponse.Choice(c.getUserId(),
+					c.getUserId() == null ? null : nicknames.get(c.getUserId()), c.getHand(), c.isAuto()))
 				.toList(),
 			eliminated
 		);

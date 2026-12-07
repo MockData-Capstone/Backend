@@ -173,6 +173,30 @@ class MiniGameIntegrationTest extends ScenarioTestSupport {
 	}
 
 	@Test
+	@DisplayName("끝난 게임의 참가자가 여럿 탈퇴해도 이력에 참가자와 방문자 닉네임이 그대로 남고, ID만 비어 있다")
+	void historyAfterPlayersWithdraw() throws Exception {
+		Long gameId = gameIdOf(start(host, "ROCK_PAPER_SCISSORS", List.of(hostId, guestId, thirdId), "LOSER")
+			.andReturn().getResponse().getContentAsString());
+		choose(host, gameId, 1, "ROCK").andExpect(status().isOk());
+		choose(guest, gameId, 1, "ROCK").andExpect(status().isOk());
+		choose(third, gameId, 1, "SCISSORS").andExpect(jsonPath("$.visitor.userId").value(thirdId));
+
+		mockMvc.perform(bearer(delete("/api/users/me"), guest)).andExpect(status().isNoContent());
+		mockMvc.perform(bearer(delete("/api/users/me"), third)).andExpect(status().isNoContent());
+
+		mockMvc.perform(bearer(get("/api/workspaces/%d/minigames".formatted(workspaceId)), host))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.items[0].participants.length()").value(3))
+			.andExpect(jsonPath("$.items[0].participants[1].nickname").value("손님"))
+			.andExpect(jsonPath("$.items[0].participants[1].userId").value((Object) null))
+			.andExpect(jsonPath("$.items[0].participants[2].nickname").value("셋째"))
+			.andExpect(jsonPath("$.items[0].visitor.nickname").value("셋째"))
+			.andExpect(jsonPath("$.items[0].visitor.userId").value((Object) null))
+			.andExpect(jsonPath("$.items[0].rounds[0].choices.length()").value(3))
+			.andExpect(jsonPath("$.items[0].rounds[0].eliminatedUserIds.length()").value(2));
+	}
+
+	@Test
 	@DisplayName("가위바위보(승자가 방문자): 모두 같은 걸 내면 무승부로 같은 멤버가 다시 한다")
 	void rockPaperScissorsDraw() throws Exception {
 		Long gameId = gameIdOf(start(host, "ROCK_PAPER_SCISSORS", List.of(hostId, guestId), "WINNER")
