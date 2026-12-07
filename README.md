@@ -69,15 +69,15 @@
 | **0. 회원·Workspace** | `AUTH-01~09` | 카카오 로그인(P0) · 자체 회원가입/로그인/비밀번호 재설정(P1) · 내 정보 관리 · 토큰 재발급 | P0 (일부 P1) |
 | | `WS-01~04` | Workspace 생성·조회·수정·삭제 | P0 |
 | | `MEM-01~06` | 초대 링크 발급(7일 만료)·참여, 멤버 조회, 호스트 위임·내보내기·나가기 | P0 |
-| **1. 채팅** | `CHAT-01~02` | 실시간 채팅 전송(WebSocket)·대화 기록 조회. 대화 원본은 AI 분석의 입력 | P0 |
+| **1. 채팅** | `CHAT-01~02` | 실시간 채팅 전송(WebSocket)·대화 기록 조회. 대화 원본은 AI 분석의 입력. 집보기 화면에서 보낸 메시지는 투어 태그를 붙여 같은 대화에 저장 | P0 |
 | **2. AI 위치 추천** | `REC-01~03` | 로컬 LLM이 대화에서 **8가지 조건**(지역·보증금·월세·면적·편의시설·목적지·경사 조건·차량 조건) 추출 → 카카오 로컬 API로 후보 검증 → 추천 이유 생성 → **조건 제안**(대화에 없던 조건도 입지 분석 근거와 함께 제안) | P0 |
 | **3. 입지 분석** | `LOC-01~05` | 목적지까지 도보 경로 **경사도**(수치지형도 표고/DEM), **차량 진입성**(건물 외곽선으로 계산한 골목 폭 + 촬영 지점 VLM, 판정이 없으면 프론트가 로드뷰 유무로 1차 판단), 일조(브이월드 건물정보 + 동지 태양 위치)·소음(주변 소음원 거리) 추정(P1), 로드뷰 직접 확인(P1) | P0 (일부 P1) |
 | **4. 후보지·비교** | `CAND-01~04`, `CMP-01` | 후보지 추가/조회/제외/이름 수정(좌표·이름만 저장), 경사도·진입성 비교표(요청 시 생성, 미저장) | P0 |
 | **5. 투표** | `VOTE-01~03` | 후보지별 찬성/반대 1표(변경 가능), 멤버별 기록·집계, "의견 갈림" 표시 | P0 |
 | **6. 조건 확정·매물 연동** | `COND-01~03`, `LINK-01~02` | LLM 추출 조건을 초기값으로 조건 확정(Workspace당 1건), 네이버부동산·다방 검색결과 **딥링크 생성**(크롤링 없음) | P0 |
-| **7. 미니게임·실시간 투어** | `GAME-01~06` | 룰렛/가위바위보로 방문자 1명 선정, 진행 중단 가능 | P0 (이력 조회는 P1) |
-| | `TOUR-01~06`, `SIG-01~06` | 모바일 웹 송출(방문자) → P2P 우선, 불가 시 TURN 중계 → 끊김 시 자동 재연결·재참여. **최대 6인**(4인부터 검증), **10분 이상 끊김 없이 유지** | P0 (이력 조회는 P1) |
-| | `TOUR-07~09` | 투어 녹화: **투어 시작 때 자동 녹화**(참여자는 참여할 때 동의), 녹화 중 표시, **AES-256-GCM 암호화 저장**, 그룹 멤버만 다시 보기, **30일 뒤 자동 삭제** | P1 |
+| **7. 실시간 투어** | `TOUR-01~06·10·11`, `SIG-01~05·07` | 그룹 멤버 누구나 볼 후보지를 골라 시작 → 모바일 웹 송출(지금 호스트, 다른 참여자에게 넘기기 가능) → P2P 우선, 불가 시 TURN 중계, 참여자 모두 목소리 연결 → 끊김 시 자동 재연결·재참여. **최대 6인**(4인부터 검증), **10분 이상 끊김 없이 유지** | P0 (이력 조회는 P1) |
+| | `GAME-01~06`, `SIG-06` | 미니게임. 2026-12-07부터 화면에서 새로 시작하지 않는다(지난 결과 화면과 서버 API는 남아 있고 발표 뒤 삭제) | 사용 안 함 |
+| | `TOUR-07~09` | 투어 녹화: **투어 시작 때 자동 녹화**(참여자는 참여할 때 동의, 참여자 목소리 포함), 다시보기 때 그 집보기 대화 표시, 녹화 중 표시, **AES-256-GCM 암호화 저장**, 그룹 멤버만 다시 보기, **30일 뒤 자동 삭제** | P1 |
 | **공통. 알림** | `NOTI-01~05` | 새 멤버 입장·새 메시지·AI 분석 완료·투표·투어 시작 — 앱 내 알림(P1) → 알림함 → 웹 푸시(P2) | P1 (웹 푸시는 P2) |
 
 > ⚠️ **기존 F-01~F-09 체계는 폐기되었다.** 위 도메인 기능 ID(`AUTH`/`WS`/`MEM`/`CHAT`/`REC`/`LOC`/`CAND`/`CMP`/`VOTE`/`COND`/`LINK`/`GAME`/`TOUR`/`SIG`/`NOTI`)가 PRD FR-xxx 요구사항을 구현 단위로 쪼갠 최신 기준이다.
@@ -94,7 +94,7 @@ flowchart TD
     D --> E["4 · 후보지 추가 · 비교표<br/>CAND · CMP"]
     E --> F["5 · 찬/반 투표<br/>VOTE (멤버당 1표)"]
     F --> G["6 · 조건 확정 · 매물 딥링크<br/>COND · LINK"]
-    G --> H["7 · 미니게임 → 실시간 투어<br/>GAME → TOUR · SIG (P2P/TURN)"]
+    G --> H["7 · 볼 후보지 선택 → 실시간 투어<br/>TOUR · SIG (P2P/TURN)"]
     N["공통 · 알림<br/>NOTI"] -.-> B
     N -.-> C
     N -.-> F
@@ -112,7 +112,7 @@ flowchart TD
 | **Language / Build** | Java 21, Gradle (Groovy DSL), Lombok |
 | **Framework** | Spring Boot 4.1.1 (Web MVC, WebSocket, Validation, Mail) |
 | **인증** | Spring Security, BCrypt, JWT (jjwt 0.12, 접근 토큰 30분 + 재발급 토큰 14일 httpOnly 쿠키), 카카오·구글 OAuth 2.0 |
-| **DB** | Spring Data JPA + PostgreSQL (배포: AWS RDS 서울, 팀 개발: Neon). 혼자 개발할 때는 H2(PostgreSQL 모드)도 된다 |
+| **DB** | Spring Data JPA + PostgreSQL (배포: AWS RDS 서울, 개발: 로컬 PostgreSQL). 혼자 빠르게 돌릴 때는 H2(PostgreSQL 모드)도 된다 |
 | **실시간** | 순수 WebSocket 3종 (`/ws/workspaces`, `/ws/signaling`, `/ws/notifications`). STOMP는 쓰지 않는다 |
 | **WebRTC** | 브라우저 내장 WebRTC + STUN(구글 공개) + TURN(coturn, 시간 제한 자격증명) |
 | **외부 연동** | 카카오 로컬 장소 검색(소음 추정), 브이월드 GIS건물통합정보(일조 추정), Gmail SMTP(비밀번호 재설정 메일) |
@@ -172,7 +172,7 @@ docker run -d --name zipfit-db \
 
 # 3. 비밀값 설정: Backend/.env 를 만들고 KEY=VALUE 로 적는다 (아래 '환경 변수' 섹션 참고)
 #    필요한 키 목록은 src/main/resources/application.properties 맨 위 주석에 있다.
-#    Neon 대신 H2로 혼자 돌릴 때: DB_URL=jdbc:h2:mem:zipfit;MODE=PostgreSQL;DATABASE_TO_LOWER=TRUE;DB_CLOSE_DELAY=-1, DB_USERNAME=sa
+#    PostgreSQL 없이 H2로 혼자 돌릴 때: DB_URL=jdbc:h2:mem:zipfit;MODE=PostgreSQL;DATABASE_TO_LOWER=TRUE;DB_CLOSE_DELAY=-1, DB_USERNAME=sa
 
 # 4. 실행
 ./gradlew bootRun
@@ -189,9 +189,9 @@ docker run -d --name zipfit-db \
 java -jar build/libs/*.jar
 ```
 
-테스트는 Neon과 같은 **PostgreSQL**에서 돈다. 설정은 `application.properties`를 그대로 쓰고, DB만 테스트 전용 DB로 바꾼다(`build.gradle`의 `test` 태스크).
+테스트는 배포 DB(RDS)와 같은 **PostgreSQL**에서 돈다. 설정은 `application.properties`를 그대로 쓰고, DB만 테스트 전용 DB로 바꾼다(`build.gradle`의 `test` 태스크).
 
-> ⚠️ 테스트는 끝날 때마다 **모든 테이블을 비운다**(`AuthTestSupport.cleanUp()`). 운영 Neon(`DB_URL`)으로 돌리면 데이터가 지워지므로, `TEST_DB_URL`이 `DB_URL`과 같으면 빌드가 멈춘다.
+> ⚠️ 테스트는 끝날 때마다 **모든 테이블을 비운다**(`AuthTestSupport.cleanUp()`). 앱 DB(`DB_URL`)로 돌리면 데이터가 지워지므로, `TEST_DB_URL`이 `DB_URL`과 같으면 빌드가 멈춘다.
 
 | 변수 (`.env` 또는 환경 변수) | 기본값 |
 |---|---|
@@ -201,7 +201,7 @@ java -jar build/libs/*.jar
 
 - 배포(AWS EC2 + Docker): [`deploy/README.md`](./deploy/README.md) 참고
 - CI(GitHub Actions): PR과 `develop`·`main` 푸시마다 PostgreSQL 컨테이너를 새로 띄워 전체 테스트를 돌린다. 설정할 것이 없다.
-- 로컬(선택): `TEST_DB_URL`이 없으면 테스트를 건너뛴다(경고만 나오고 빌드는 통과). 로컬에서도 돌리려면 내 PostgreSQL에 빈 DB `zipfit_test`를 만들거나, Neon에서 **테스트용 브랜치**를 따로 만들어 그 주소를 `TEST_DB_URL`에 넣는다. 테스트가 테이블을 비우므로 여러 사람이 같은 테스트 DB를 동시에 쓰지 않는다.
+- 로컬(선택): `TEST_DB_URL`이 없으면 테스트를 건너뛴다(경고만 나오고 빌드는 통과). 로컬에서도 돌리려면 내 PostgreSQL에 빈 DB `zipfit_test`를 만들어 그 주소를 `TEST_DB_URL`에 넣는다. 테스트가 테이블을 비우므로 여러 사람이 같은 테스트 DB를 동시에 쓰지 않는다.
 
 ---
 
@@ -421,7 +421,7 @@ src/main/java/com/mockdata/zipfit/
 | `PUT` | `/api/recordings/{recordingId}/segments/{segmentNo}/chunks/{seq}` | 녹화 조각 올리기 (그 구간을 연 사람, `application/octet-stream`, 구간마다 0부터 순서대로, 조각 10MB, 닫힌 뒤 2분까지 받음) → `{ chunkCount, sizeBytes }` | TOUR-07 |
 | `GET` | `/api/workspaces/{workspaceId}/recordings` | 다시 볼 수 있는 녹화 (최신순, 그룹 멤버, 구간 목록 `segments` 포함. 구간 `endedAt`은 닫힌 시각과 마지막 조각을 받은 시각 중 이른 쪽. 본 후보지 `candidate: { candidateId, name }`, 후보지 없이 시작했으면 `null`) | TOUR-08 |
 | `POST` | `/api/recordings/{recordingId}/tickets` | 재생 티켓 (그룹 멤버) → `{ ticket, expiresAt }`. 녹화 1건·받은 회원에 묶이고 30분 동안 여러 번 쓴다 | TOUR-08 |
-| `GET` | `/api/recordings/{recordingId}/messages` | 다시보기 대화 (그룹 멤버, 끝난 녹화만). 녹화한 집보기에서 보낸 메시지를 시간순으로 → `{ items: [{ messageId, sender, content, deleted, createdAt, offsetMs }] }`. `offsetMs`는 녹화 시작부터 보낸 시각까지(밀리초, 음수면 녹화 시작 전), 구간이 여러 개여도 이어서 센다 | TOUR-08 |
+| `GET` | `/api/recordings/{recordingId}/messages` | 다시보기 대화 (그룹 멤버, 끝난 녹화만). 녹화한 집보기에서 보낸 메시지를 시간순으로 → `{ items: [{ messageId, sender, content, deleted, createdAt, offsetMs }] }`. `offsetMs`는 녹화 시작 시각(투어 시작 시각과 같다)부터 보낸 시각까지(밀리초), 구간이 여러 개여도 이어서 센다 | TOUR-08 |
 | `GET` | `/api/recordings/{recordingId}/segments/{segmentNo}/video?ticket=` | 구간 영상 (로그인 토큰 대신 티켓, `Range` 한 범위면 206, 범위가 틀리면 416, `Cache-Control: no-store`) | TOUR-08 |
 | `DELETE` | `/api/recordings/{recordingId}` | 녹화 삭제 (녹화를 시작한 집보기 호스트·동의한 참여자·그룹 호스트, 녹화 중에는 불가. 조각·구간·동의 기록을 함께 지운다) | TOUR-09 |
 | `WS` | `/ws/signaling?tourId=&token=` | WebRTC 시그널링, 호스트 넘기기 알림, 캠·마이크 상태 | SIG-01~05, SIG-07, TOUR-11 |
@@ -486,7 +486,7 @@ src/main/java/com/mockdata/zipfit/
 |---|---|---|
 | 클라이언트 → 서버 | `JOIN` | 없음. 접속 직후 보낸다 (보내기 전에는 중계하지 않는다) |
 | 서버 → 나 | `JOINED` | `{ tourId, selfUserId, hostUserId, visitorUserId, peers: [{ userId, nickname, role, connectionState }], mediaStates: [{ userId, camera, mic, device }] }`. `visitorUserId`는 `hostUserId`와 같다(옛 화면용). `mediaStates`는 peers가 마지막으로 알린 캠·마이크 상태 |
-| 서버 → 다른 참여자 | `PEER_JOINED` | `{ userId, nickname, role }` (지금 호스트는 이걸 받고 새 참여자에게만 offer를 만든다) |
+| 서버 → 다른 참여자 | `PEER_JOINED` | `{ userId, nickname, role }` (새로 들어온 참여자가 `JOINED`의 기존 참여자 모두에게 offer를 보내므로, 기존 참여자는 받은 offer에 답만 한다) |
 | 클라이언트 → 서버 → 상대 | `OFFER`, `ANSWER`, `ICE_CANDIDATE` | 보낼 때 `{ targetUserId, sdp \| candidate }`, 받을 때 `fromUserId`가 붙는다 |
 | 클라이언트 → 서버 | `CONNECTION_STATE` | `{ state: CONNECTING \| CONNECTED \| DISCONNECTED }` |
 | 서버 → 다른 참여자 | `PEER_STATE` | `{ userId, state }` ("호스트 연결 끊김" 표시) |
