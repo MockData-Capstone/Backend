@@ -76,11 +76,10 @@
 | **5. 투표** | `VOTE-01~03` | 후보지별 찬성/반대 1표(변경 가능), 멤버별 기록·집계, "의견 갈림" 표시 | P0 |
 | **6. 조건 확정·매물 연동** | `COND-01~03`, `LINK-01~02` | LLM 추출 조건을 초기값으로 조건 확정(Workspace당 1건), 네이버부동산·다방 검색결과 **딥링크 생성**(크롤링 없음) | P0 |
 | **7. 실시간 투어** | `TOUR-01~06·10·11`, `SIG-01~05·07` | 그룹 멤버 누구나 볼 후보지를 골라 시작 → 모바일 웹 송출(지금 호스트, 다른 참여자에게 넘기기 가능) → P2P 우선, 불가 시 TURN 중계, 참여자 모두 목소리 연결 → 끊김 시 자동 재연결·재참여. **최대 6인**(4인부터 검증), **10분 이상 끊김 없이 유지** | P0 (이력 조회는 P1) |
-| | `GAME-01~06`, `SIG-06` | 미니게임. 2026-12-07부터 화면에서 새로 시작하지 않는다(지난 결과 화면과 서버 API는 남아 있고 발표 뒤 삭제) | 사용 안 함 |
 | | `TOUR-07~09` | 투어 녹화: **투어 시작 때 자동 녹화**(참여자는 참여할 때 동의, 참여자 목소리 포함), 다시보기 때 그 집보기 대화 표시, 녹화 중 표시, **AES-256-GCM 암호화 저장**, 그룹 멤버만 다시 보기, **30일 뒤 자동 삭제** | P1 |
 | **공통. 알림** | `NOTI-01~05` | 새 멤버 입장·새 메시지·AI 분석 완료·투표·투어 시작 — 앱 내 알림(P1) → 알림함 → 웹 푸시(P2) | P1 (웹 푸시는 P2) |
 
-> ⚠️ **기존 F-01~F-09 체계는 폐기되었다.** 위 도메인 기능 ID(`AUTH`/`WS`/`MEM`/`CHAT`/`REC`/`LOC`/`CAND`/`CMP`/`VOTE`/`COND`/`LINK`/`GAME`/`TOUR`/`SIG`/`NOTI`)가 PRD FR-xxx 요구사항을 구현 단위로 쪼갠 최신 기준이다.
+> ⚠️ **기존 F-01~F-09 체계는 폐기되었다.** 위 도메인 기능 ID(`AUTH`/`WS`/`MEM`/`CHAT`/`REC`/`LOC`/`CAND`/`CMP`/`VOTE`/`COND`/`LINK`/`TOUR`/`SIG`/`NOTI`)가 PRD FR-xxx 요구사항을 구현 단위로 쪼갠 최신 기준이다.
 
 ---
 
@@ -271,7 +270,6 @@ src/main/java/com/mockdata/zipfit/
 ├── vote/                      # VOTE-01~03: 후보지 투표
 ├── condition/                 # COND-01~03: 확정 조건, REC-03: 조건 제안
 ├── listinglink/               # LINK-01~02: 매물 검색 딥링크 생성 (ListingSites)
-├── minigame/                  # GAME-01~06: 방문자 선정 미니게임
 ├── tour/                      # TOUR-01~09: 실시간 투어 세션 관리, ICE 서버 자격증명, 녹화(동의·암호화 저장·자동 삭제)
 ├── signaling/                 # SIG-01~06: WebRTC 시그널링 소켓 (SDP/ICE 중계)
 ├── notification/              # NOTI-01~05: 알림 발송, 알림함, 웹 푸시 구독
@@ -326,7 +324,7 @@ src/main/java/com/mockdata/zipfit/
 | 삭제 성공 | 204 | 없음 |
 | 목록 | 200 | `{ "items": [...] }` (비어 있으면 `[]`) |
 | 커서 목록 | 200 | `{ "items": [...], "nextCursor": "123", "hasNext": true }`. 다음 페이지는 `nextCursor`를 그대로 넘긴다 |
-| "없음" 상태 (현재 초대 링크·진행 중 게임·투어) | 200 | 해당 키가 `null`. 예: `{ "invitation": null }` |
+| "없음" 상태 (현재 초대 링크·진행 중 투어) | 200 | 해당 키가 `null`. 예: `{ "invitation": null }` |
 
 **에러** — `{ "code": "NOT_WORKSPACE_MEMBER", "message": "Workspace 멤버만 이용할 수 있습니다." }`
 - 400 입력 오류: `INVALID_INPUT`이면 `errors: [{ "field", "message" }]`로 잘못된 필드를 모두 알려준다 (COM-10).
@@ -400,13 +398,6 @@ src/main/java/com/mockdata/zipfit/
 | `PUT` | `/api/workspaces/{workspaceId}/condition` | 확정 조건 수정 (화면 값 전체, 마지막 수정자 기록) | COND-03 |
 | `GET` | `/api/workspaces/{workspaceId}/listing-links?candidateId=` | 매물 검색 링크 (사이트별 url, 반영·제외한 조건) | LINK-01·02 |
 | `GET` | `/api/workspaces/{workspaceId}/rent-deals?latitude=&longitude=&radiusMeters=500` | 추천 범위(원) 안 최근 6개월 전월세 실거래가(연립다세대·오피스텔, 지번 위치)와 네이버 부동산·다방 링크. 각 거래에 그룹 조건(확정 조건, 없으면 분석 초안) 범위 안인지 `matchesCondition`. 지번이 없는 단독·다가구는 법정동 단위 통계 `dongStats`(동 중심 좌표, 계약·전세·조건 맞는 수, 월세 전체와 원룸(33㎡ 이하) 보증금·월세 중간값). 키가 없으면 `available: false`와 링크만 | REC-02, LINK-01 |
-| `POST` | `/api/workspaces/{workspaceId}/minigames` | 미니게임 시작 `{ type: ROULETTE \| ROCK_PAPER_SCISSORS, participantUserIds, visitorRule: WINNER \| LOSER }` | GAME-01 |
-| `GET` | `/api/workspaces/{workspaceId}/minigames/current` | 진행 중인 게임 (없으면 `game: null`) | GAME-05 |
-| `GET` | `/api/workspaces/{workspaceId}/minigames` | 끝나거나 중단된 게임 이력 | GAME-06 |
-| `GET` | `/api/minigames/{gameId}` | 게임 결과 (확정 전 `visitor: null`, 진행 중 라운드의 선택은 비공개) | GAME-03 |
-| `POST` | `/api/minigames/{gameId}/draw` | 룰렛 추첨 | GAME-02 |
-| `POST` | `/api/minigames/{gameId}/rounds/{roundNo}/choices` | 가위바위보 선택 `{ choice: ROCK \| PAPER \| SCISSORS }` (10초 안에 안 내면 서버가 무작위) | GAME-02 |
-| `DELETE` | `/api/minigames/{gameId}` | 게임 중단 (시작한 멤버). 지우지 않고 `ABORTED`가 된 게임을 200으로 돌려준다 | GAME-04 |
 | `POST` | `/api/workspaces/{workspaceId}/tours` | 투어 시작 (그룹 멤버 누구나, 시작한 멤버가 방문자이자 처음 호스트) → `{ tour, signalingPath, ice }`. 녹화도 함께 시작한다(녹화 합계가 상한 이상이면 녹화 없이, `recordingSkipped: true`) | TOUR-01, TOUR-07 |
 | `GET` | `/api/workspaces/{workspaceId}/tours/current` | 투어 상태·참여자·연결 상태 (없으면 `tour: null`) | TOUR-03 |
 | `GET` | `/api/workspaces/{workspaceId}/tours` | 종료된 투어 이력 | TOUR-06 |
@@ -454,20 +445,12 @@ src/main/java/com/mockdata/zipfit/
 | 서버 → 전원 | `CANDIDATE_UPDATED` | `{ candidateId, name }` |
 | 서버 → 전원 | `CANDIDATE_REMOVED` | `{ candidateId }` |
 | 서버 → 전원 | `VOTE_UPDATED` | 투표 결과 항목과 같음 (`myChoice`는 null, `votes`에서 내 표를 찾는다) |
-| 서버 → 전원 | `GAME_STARTED` | 게임 결과 조회와 같음 |
-| 서버 → 전원 | `ROUND_OPENED` | `{ gameId, roundNo, playerUserIds, deadline }` |
-| 서버 → 전원 | `ROUND_CHOICE_SUBMITTED` | `{ gameId, roundNo, userId }` (누가 냈는지만 알리고, 무엇을 냈는지는 라운드가 끝나야 공개한다) |
-| 서버 → 전원 | `ROUND_RESULT` | `{ gameId, round: { roundNo, draw, choices, eliminatedUserIds }, remainingUserIds }` |
-| 서버 → 전원 | `GAME_PLAYER_LEFT` | `{ gameId, userId, nickname }` (나가거나 10초 넘게 연결이 끊긴 참가자) |
-| 서버 → 전원 | `GAME_FINISHED` | `{ gameId, visitor: { userId, nickname } }` (방문자는 이때 처음 공개) |
-| 서버 → 전원 | `GAME_ABORTED` | `{ gameId, reason: STOPPED_BY_STARTER \| NOT_ENOUGH_PLAYERS }` |
 | 서버 → 전원 | `CONDITION_UPDATED` | 확정 조건과 같음 (`lastModifiedBy`로 덮어쓴 멤버 표시) |
 | 서버 → 전원 | `CONDITION_SUGGESTION_ACCEPTED` | `{ type }` → 조건 제안을 다시 조회한다 |
 | 서버 → 전원 | `TOUR_STARTED` | 투어 상태와 같음 |
 | 서버 → 전원 | `TOUR_ENDED` | `{ tourId, reason }` |
 | 서버 → 전원 | `TOUR_HOST_CHANGED` | 투어 상태와 같음 (호스트를 넘겼을 때, TOUR-11) |
 
-> 미니게임 참가자는 Workspace 소켓에 접속 중인 멤버만 고를 수 있다. 게임 화면에서도 Workspace 소켓을 연결해 두어야 한다.
 
 **알림 소켓 메시지** (`/ws/notifications`) — 로그인한 동안 열어 둔다. 서버가 보내기만 한다.
 
@@ -537,7 +520,6 @@ src/main/java/com/mockdata/zipfit/
 | 후보지 조회 | 확장 정보 요약 포함 | 입지 정보(경사도·진입성) 요약 (확장 정보 EXT 삭제, v0.9) |
 | 비교표 `POST /comparisons` | 비교표를 생성·저장하고 GET으로 조회, 일조량·소음 포함 | 저장하지 않고 GET·POST 모두 요청 시 생성. 경사도·진입성·일조·소음·투표 (CMP-01, LOC-04) |
 | 후보지 상세·이름 수정 | 행 없음 | `GET`·`PATCH /api/candidates/{id}` (CAND-02·04) |
-| 미니게임 진행 통지 | 시그널링 카테고리 | 게임 중에는 투어 방이 없어 Workspace 소켓으로 보낸다. 중단(`GAME_ABORTED`)·참가자 이탈(`GAME_PLAYER_LEFT`) 통지 추가 (SIG-06, GAME-02·04) |
 | 시그널링 연결 상태 | `CONNECTION_STATE`만 | 다른 참여자에게 `PEER_STATE`로 알린다 ("호스트 연결 끊김" 표시, SIG-04) |
 | 호스트 넘기기·캠·마이크 상태 | 행 없음 | 호스트 넘기기 요청·수락·거절 API와 `HOST_HANDOFF_*`·`HOST_CHANGED`·`TOUR_HOST_CHANGED` 통지(TOUR-11), `MEDIA_STATE`(SIG-07). 노션에 추가 필요 |
 | 조건 제안·확정 조건·매물 검색 링크 | 행 없음 | 기능명세서(REC-03, COND-01~03, LINK-01·02)를 보고 경로를 정했다. 노션에 추가 필요 |
@@ -592,7 +574,7 @@ src/main/java/com/mockdata/zipfit/
 
 > 비교표(`CMP-01`), 매물 검색 링크(`LINK-01~02`), 시그널링 메시지(`SIG-02`)는 **테이블로 저장하지 않는다.**
 
-**외래 키 (V2)**: 엔티티가 ID 숫자로만 들고 있는 관계에도 외래 키가 있다. 회원 탈퇴 뒤에도 남기는 "누가 했는지" 기록(투어 방문자·진행자, 미니게임 시작한 사람·방문자·참가자·선택, 투어 참가자, 녹화 동의, 조건 마지막 수정자)은 `ON DELETE SET NULL`이라 그때의 닉네임만 남고 회원 ID는 `null`이 된다. 녹화 조각·구간·동의는 녹화를 지우면 함께 지워진다(`CASCADE`). 나머지는 앱이 먼저 지우고 순서가 틀리면 DB가 막는다. 투어의 후보지 ID(`tour_session.candidate_id`)는 시작 때의 기록이라 외래 키를 걸지 않는다.
+**외래 키 (V2)**: 엔티티가 ID 숫자로만 들고 있는 관계에도 외래 키가 있다. 회원 탈퇴 뒤에도 남기는 "누가 했는지" 기록(투어 방문자·진행자·참가자, 녹화 동의, 조건 마지막 수정자)은 `ON DELETE SET NULL`이라 그때의 닉네임만 남고 회원 ID는 `null`이 된다. 녹화 조각·구간·동의는 녹화를 지우면 함께 지워진다(`CASCADE`). 나머지는 앱이 먼저 지우고 순서가 틀리면 DB가 막는다. 투어의 후보지 ID(`tour_session.candidate_id`)는 시작 때의 기록이라 외래 키를 걸지 않는다.
 
 ---
 

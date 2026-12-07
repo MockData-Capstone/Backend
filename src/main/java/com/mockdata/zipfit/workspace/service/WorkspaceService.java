@@ -106,7 +106,7 @@ public class WorkspaceService {
 	}
 
 	/**
-	 * 하위 데이터와 함께 지운다. 투어·미니게임·채팅 등 각 도메인은 {@link WorkspaceDeletingEvent}를 받아 자기 데이터를 정리한다.
+	 * 하위 데이터와 함께 지운다. 투어·채팅 등 각 도메인은 {@link WorkspaceDeletingEvent}를 받아 자기 데이터를 정리한다.
 	 * 회원 탈퇴로 혼자 남은 Workspace를 지울 때도 쓴다.
 	 */
 	@Transactional

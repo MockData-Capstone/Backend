@@ -61,7 +61,7 @@ class TourIntegrationTest extends ScenarioTestSupport {
 	Long workspaceId;
 	Long guestId;
 
-	/** 호스트·손님·셋째가 있는 Workspace. 미니게임 없이 누구나 투어를 시작한다 (TOUR-10). */
+	/** 호스트·손님·셋째가 있는 Workspace. 누구나 투어를 시작한다 (TOUR-10). */
 	@BeforeEach
 	void setUp() throws Exception {
 		doReturn(true).when(sessionRegistry).isConnected(anyLong(), anyLong());
@@ -73,7 +73,7 @@ class TourIntegrationTest extends ScenarioTestSupport {
 	}
 
 	@Test
-	@DisplayName("TOUR-01·10 그룹 멤버면 미니게임 없이 누구나 시작하고 시작한 멤버가 방문자이자 호스트이며, 시그널링 주소와 ICE 서버를 받는다")
+	@DisplayName("TOUR-01·10 그룹 멤버면 누구나 시작하고 시작한 멤버가 방문자이자 호스트이며, 시그널링 주소와 ICE 서버를 받는다")
 	void start() throws Exception {
 		String outsider = signupLocal("outsider@zipfit.com", "password1", "외부인").accessToken();
 		startTour(outsider)
@@ -83,7 +83,6 @@ class TourIntegrationTest extends ScenarioTestSupport {
 		Long tourId = tourIdOf(startTour(guest)
 			.andExpect(status().isCreated())
 			.andExpect(jsonPath("$.tour.status").value("IN_PROGRESS"))
-			.andExpect(jsonPath("$.tour.gameId").value((Object) null))
 			.andExpect(jsonPath("$.tour.visitor.nickname").value("손님"))
 			.andExpect(jsonPath("$.tour.host.userId").value(guestId))
 			.andExpect(jsonPath("$.tour.host.nickname").value("손님"))

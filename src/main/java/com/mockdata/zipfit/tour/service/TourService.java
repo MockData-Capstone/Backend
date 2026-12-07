@@ -435,7 +435,6 @@ public class TourService {
 		return new TourResponse(
 			tour.getId(),
 			tour.getWorkspace().getId(),
-			tour.getGameId(),
 			candidateOf(tour),
 			tour.getStatus(),
 			visitorOf(tour),

@@ -42,10 +42,6 @@ public class TourSession {
 	@JoinColumn(name = "workspace_id", nullable = false)
 	private Workspace workspace;
 
-	/** 방문자를 정한 미니게임. 미니게임 없이 시작한 투어(TOUR-10)는 비어 있다. */
-	@Column(unique = true)
-	private Long gameId;
-
 	/** 볼 후보지 (TOUR-10). 후보지가 지워져도 이력이 남도록 외래 키 없이 ID와 시작 시점 이름을 둔다. 후보지 없이 시작하면 비어 있다. */
 	private Long candidateId;
 
