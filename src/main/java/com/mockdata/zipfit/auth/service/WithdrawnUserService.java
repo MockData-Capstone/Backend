@@ -38,7 +38,7 @@ public class WithdrawnUserService {
 			methods.add(LOCAL_LOGIN);
 		}
 		accounts.stream().map(account -> account.getProvider().name()).sorted().forEach(methods::add);
-		withdrawnUserRepository.save(new WithdrawnUser(user.getId(), user.getEmail(), String.join(",", methods),
+		withdrawnUserRepository.save(new WithdrawnUser(user.getEmail(), String.join(",", methods),
 			user.getCreatedAt(), now, now.plus(retention)));
 	}
 

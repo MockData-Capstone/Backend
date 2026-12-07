@@ -36,7 +36,7 @@ class WithdrawnUserRetentionTest extends AuthTestSupport {
 		mockMvc.perform(bearer(delete("/api/users/me"), tokens.accessToken())).andExpect(status().isNoContent());
 
 		assertThat(userRepository.findById(userId)).isEmpty();
-		List<WithdrawnUser> records = withdrawnUserRepository.findAllByUserId(userId);
+		List<WithdrawnUser> records = withdrawnUserRepository.findAll();
 		assertThat(records).hasSize(1);
 		WithdrawnUser record = records.getFirst();
 		assertThat(record.getEmail()).isEqualTo("leave@zipfit.com");
@@ -50,12 +50,10 @@ class WithdrawnUserRetentionTest extends AuthTestSupport {
 	@DisplayName("이메일 제공에 동의하지 않은 카카오 회원은 이메일 없이 로그인 방식만 남는다")
 	void kakaoUserWithoutEmail() throws Exception {
 		Tokens tokens = signupKakao("kakao-leave", "카카오회원");
-		Long userId = userRepository.findAll().stream()
-			.filter(u -> "카카오회원".equals(u.getNickname())).findFirst().orElseThrow().getId();
 
 		mockMvc.perform(bearer(delete("/api/users/me"), tokens.accessToken())).andExpect(status().isNoContent());
 
-		WithdrawnUser record = withdrawnUserRepository.findAllByUserId(userId).getFirst();
+		WithdrawnUser record = withdrawnUserRepository.findAll().getFirst();
 		assertThat(record.getEmail()).isNull();
 		assertThat(record.getLoginMethods()).isEqualTo("KAKAO");
 	}
@@ -84,12 +82,12 @@ class WithdrawnUserRetentionTest extends AuthTestSupport {
 	@DisplayName("보관 기간이 끝난 기록(끝나는 시각 포함)만 지우고, 기간이 남은 기록은 둔다")
 	void deleteExpired() {
 		Instant now = Instant.parse("2027-12-07T00:00:00Z");
-		withdrawnUserRepository.save(record(1L, now.minusSeconds(1)));
-		withdrawnUserRepository.save(record(2L, now));
-		withdrawnUserRepository.save(record(3L, now.plusSeconds(1)));
+		withdrawnUserRepository.save(record("a@zipfit.com", now.minusSeconds(1)));
+		withdrawnUserRepository.save(record("b@zipfit.com", now));
+		withdrawnUserRepository.save(record("c@zipfit.com", now.plusSeconds(1)));
 
 		assertThat(withdrawnUserService.deleteExpired(now)).isEqualTo(2);
-		assertThat(withdrawnUserRepository.findAll()).extracting(WithdrawnUser::getUserId).containsExactly(3L);
+		assertThat(withdrawnUserRepository.findAll()).extracting(WithdrawnUser::getEmail).containsExactly("c@zipfit.com");
 		assertThat(withdrawnUserService.deleteExpired(now)).isZero();
 	}
 
@@ -103,9 +101,9 @@ class WithdrawnUserRetentionTest extends AuthTestSupport {
 		assertThat(withdrawnUserRepository.count()).isEqualTo(1);
 	}
 
-	private static WithdrawnUser record(Long userId, Instant expiresAt) {
+	private static WithdrawnUser record(String email, Instant expiresAt) {
 		Instant withdrawnAt = expiresAt.minus(Duration.ofDays(365));
-		return new WithdrawnUser(userId, "u" + userId + "@zipfit.com", "LOCAL", withdrawnAt.minus(Duration.ofDays(30)),
+		return new WithdrawnUser(email, "LOCAL", withdrawnAt.minus(Duration.ofDays(30)),
 			withdrawnAt, expiresAt);
 	}
 }
