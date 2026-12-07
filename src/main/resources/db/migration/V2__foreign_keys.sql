@@ -45,5 +45,6 @@ ALTER TABLE recording_consent ADD CONSTRAINT fk_recording_consent_recording FORE
 -- 5. 분석·추천·후보지·미니게임
 ALTER TABLE accepted_suggestion ADD CONSTRAINT fk_accepted_suggestion_analysis FOREIGN KEY (analysis_id) REFERENCES analysis (id);
 ALTER TABLE candidate ADD CONSTRAINT fk_candidate_recommendation FOREIGN KEY (recommendation_id) REFERENCES recommendation (id) ON DELETE SET NULL;
-ALTER TABLE tour_session ADD CONSTRAINT fk_tour_session_candidate FOREIGN KEY (candidate_id) REFERENCES candidate (id) ON DELETE SET NULL;
 ALTER TABLE tour_session ADD CONSTRAINT fk_tour_session_game FOREIGN KEY (game_id) REFERENCES mini_game (id) ON DELETE SET NULL;
+-- tour_session.candidate_id에는 걸지 않는다: 투어 시작 때의 후보지 ID·이름(candidate_name)을 기록으로 남기는 칸이라,
+-- 후보지가 지워져도 투어·녹화 이력에 그 ID와 이름을 그대로 보여 준다 (TourCandidateIntegrationTest).
