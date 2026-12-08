@@ -1,7 +1,12 @@
-# 📊 ZIPFIT API명세서
+# ZIPFIT API명세서
 
-> ℹ️ Notion ZIPFIT API명세서의 로컬 미러입니다(2026-11-01 내보내기 기준). 노션 게스트 권한만 있는 팀원과 Claude 연동을 위해 저장소에 둔 사본입니다. 2026-12-07에 집보기 관련 행(tour·signaling·minigame 전체와 chat 3개·notification 1개)을 Notion에 반영했습니다(수정 25개, 추가 14개). 다른 행은 Notion에 반영하지 않았습니다.
-> **2026-12-03에 실제 구현(백엔드 `develop`, PR #38까지)에 맞춰 고쳤습니다.** 2026-12-07에 집보기 구현(PR #45~#51: 누구나 투어 시작·볼 후보지, 호스트 넘기기, 캠·마이크 상태. PR #52(merge 전): 집보기 대화)을 반영했습니다. 요청·응답 필드와 소켓 메시지 모양은 [`README.md`](./README.md)의 "API 개요"를 기준으로 합니다. 기능 단위 규칙은 [`기능명세서.md`](./기능명세서.md)를 따릅니다.
+백엔드 API 주소 전체 목록이다. 2026-12-08 `develop` 코드와 대조했다.
+
+- 요청·응답·오류 형식: [공통 규약](docs/API/공통_규약.md)
+- 소켓 메시지의 필드: [소켓 메시지](docs/API/소켓_메시지.md)
+- `/api/ai/*`의 필드: [AI 서버 연동](docs/API/AI_서버_연동.md)
+- 기능별 규칙: [기능명세서](기능명세서.md)
+- Notion 원본과 다른 행: [Notion API명세서와 다른 점](docs/기록/Notion_API명세서와_다른점.md)
 
 ## auth
 
@@ -28,7 +33,7 @@
 | 프로필 이미지 변경 | PATCH | `/api/users/me/profile-image` | [AUTH-05] multipart `image`(jpg·png·webp, 5MB)로 프로필 이미지를 바꾸고, 비워 보내면 기본 이미지로 되돌린다. 형식이나 용량이 맞지 않으면 400을 반환한다. |
 | 소셜 계정 연동 (내 정보) | POST | `/api/users/me/social/{kakao\|google}` | [AUTH-08] 내 정보 화면에서 인증 코드와 비밀번호를 받아 소셜 계정을 연동한다. |
 | 닉네임 중복 확인 | GET | `/api/users/nickname-availability?nickname=` | [AUTH-01·05 보조] 닉네임 사용 가능 여부를 반환한다. 로그인하지 않아도 되며 가입과 정보 수정 화면에서 함께 쓴다. |
-| 회원 탈퇴 | DELETE | `/api/users/me` | [AUTH-06] 계정을 탈퇴 처리하고 모든 Workspace 멤버십, 토큰, 알림, 푸시 구독, 직접 녹화한 집보기 영상을 정리한다. 작성한 채팅은 내용을 지우고 `deleted: true`로 남긴다(NFR-016). 집보기·미니게임 참여 기록과 조건 수정 기록은 그때의 닉네임만 남기고 회원 ID는 `null`이 된다. 문의·분쟁 대응을 위해 이메일·로그인 방식·가입일·탈퇴일만 1년 보관한 뒤 지운다(NFR-016). 다른 멤버가 있는 Workspace의 호스트면 409이며 위임한 뒤에만 탈퇴할 수 있다. |
+| 회원 탈퇴 | DELETE | `/api/users/me` | [AUTH-06] 계정을 탈퇴 처리하고 모든 Workspace 멤버십, 토큰, 알림, 푸시 구독, 직접 녹화한 집보기 영상을 정리한다. 작성한 채팅은 내용을 지우고 `deleted: true`로 남긴다(NFR-016). 집보기 참여 기록과 조건 수정 기록은 그때의 닉네임만 남기고 회원 ID는 `null`이 된다. 문의·분쟁 대응을 위해 이메일·로그인 방식·가입일·탈퇴일만 1년 보관한 뒤 지운다(NFR-016). 다른 멤버가 있는 Workspace의 호스트면 409이며 위임한 뒤에만 탈퇴할 수 있다. |
 
 ## workspace
 
@@ -38,7 +43,7 @@
 | 내 Workspace 목록 조회 | GET | `/api/workspaces` | [WS-02] 내가 속한 Workspace 목록을 반환한다. 각 항목에 이름, 멤버 수, 내 역할, 최근 활동 시각을 담고 최근 활동순으로 정렬한다. |
 | Workspace 상세 조회 | GET | `/api/workspaces/{workspaceId}` | [WS-02] 이름, 설명, 호스트, 멤버 수와 내 역할(`myRole`)을 반환한다. 멤버가 아니면 조회할 수 없고, 없거나 삭제된 Workspace는 "찾을 수 없음"으로 안내한다. |
 | Workspace 수정 | PATCH | `/api/workspaces/{workspaceId}` | [WS-03] 호스트가 이름·설명을 수정하며 보낸 필드만 바꾼다. 이름은 비울 수 없고, 변경은 「Workspace 변경 통지」로 모든 멤버 화면에 반영한다. |
-| Workspace 삭제 | DELETE | `/api/workspaces/{workspaceId}` | [WS-04] 호스트가 Workspace와 하위 데이터를 삭제하며 복구할 수 없다. 진행 중인 투어와 미니게임은 서버가 자동으로 종료·중단한 뒤 삭제한다. |
+| Workspace 삭제 | DELETE | `/api/workspaces/{workspaceId}` | [WS-04] 호스트가 Workspace와 하위 데이터를 삭제하며 복구할 수 없다. 진행 중인 투어는 서버가 자동으로 종료한 뒤 삭제한다. |
 | Workspace 변경 통지 | WS | `WORKSPACE_UPDATED` / `WORKSPACE_DELETED` | [WS-03·04 보조] 수정되면 바뀐 이름·설명을, 삭제되면 삭제 사실을 Workspace 소켓(`/ws/workspaces`)으로 접속 중인 멤버 전원에게 보낸다. 삭제 통지 뒤 연결은 4404로 닫히고 클라이언트는 목록 화면으로 이동한다. |
 
 ## member
@@ -60,7 +65,7 @@
 
 | 기능명 | Method | Endpoint | 설명 |
 |---|---|---|---|
-| Workspace 소켓 접속 | WS | `/ws/workspaces?workspaceId=&token=` | [CHAT-01·02] Workspace 소켓을 연결하고 access token으로 인증한 뒤 멤버인지 확인한다. 채팅과 Workspace 실시간 동기화 이벤트(멤버·추천·후보지·투표·조건·미니게임·투어)를 이 연결로 주고받는다. 다시 연결되면 「대화 기록 조회」의 after로 놓친 메시지를 받는다. |
+| Workspace 소켓 접속 | WS | `/ws/workspaces?workspaceId=&token=` | [CHAT-01·02] Workspace 소켓을 연결하고 access token으로 인증한 뒤 멤버인지 확인한다. 채팅과 Workspace 실시간 동기화 이벤트(멤버·추천·후보지·투표·조건·투어)를 이 연결로 주고받는다. 다시 연결되면 「대화 기록 조회」의 after로 놓친 메시지를 받는다. |
 | 메시지 전송 | WS | `CHAT_SEND` | [CHAT-01] 클라이언트가 clientMessageId와 내용(1~1,000자)을 보내면 서버가 저장한 뒤 CHAT_MESSAGE로 멤버 전원에게 보낸다. 비어 있거나 공백뿐인 메시지는 거절하고, 같은 clientMessageId로 다시 보내면 새로 저장하지 않는다. 집보기 화면에서 보낼 때는 `tourId`를 넣는다. 그 투어가 이 Workspace에서 진행 중이고 보낸 사람이 지금 참여자여야 한다(아니면 `TOUR_NOT_FOUND`·`TOUR_NOT_IN_PROGRESS`·`NOT_TOUR_PARTICIPANT`). |
 | 메시지 수신 | WS | `CHAT_MESSAGE` | [CHAT-01] 저장된 메시지를 멤버 전원에게 보낸다. 보낸 사람도 받으며, clientMessageId로 전송 중이던 메시지를 확정 상태로 바꾼다. 집보기 화면에서 보낸 메시지는 `tour: { tourId, visitor, candidate }`가 있고 아니면 `null`이다. `visitor`는 투어를 시작한 사람이다. |
 | 대화 기록 조회 | GET | `/api/workspaces/{workspaceId}/messages?before=&after=&size=` | [CHAT-02] 채팅 기록을 시간순 커서 페이지(기본 50, 최대 100개)로 반환한다. before로 이전 기록을, after로 재연결 뒤 놓친 메시지를 받는다. 멤버가 아니면 조회할 수 없고, 기록이 없으면 빈 목록을 반환한다. 항목에는 `CHAT_MESSAGE`와 같은 `tour`가 있다. |
@@ -74,10 +79,10 @@
 | 분석 진행 통지 | WS | `RECOMMENDATION_STARTED` / `RECOMMENDATION_COMPLETED` / `RECOMMENDATION_FAILED` | [REC-01 보조] 시작·완료·실패 사유(`NO_CONDITIONS` 대화 보충, `AI_ERROR`·`TIMEOUT` 재요청)를 Workspace 소켓 멤버 전원에게 보낸다. 완료 통지를 받으면 「추천 위치 조회」로 결과를 받는다. |
 | 조건 제안 조회 | GET | `/api/workspaces/{workspaceId}/condition-suggestions` | [REC-03] 입지 분석이 끝난 후보지를 근거로 경사(`SLOPE`)·차량 진입(`VEHICLE_ACCESS`) 조건 제안과 근거 후보지를 반환한다. 대화나 그룹 조건에 이미 있는 조건은 빼며, 없으면 빈 목록이다. |
 | 조건 제안 받아들이기 | POST | `/api/workspaces/{workspaceId}/condition-suggestions/{SLOPE\|VEHICLE_ACCESS}/accept` | [REC-03] 제안을 조건 초기값에 반영한다. 이미 조건을 확정했으면 확정 조건에 반영한다. 모든 멤버에게 `CONDITION_SUGGESTION_ACCEPTED`를 보낸다. |
-| 추천 범위 실거래가 | GET | `/api/workspaces/{workspaceId}/rent-deals?latitude=&longitude=&radiusMeters=500` | [REC-02, LINK-01] 추천 범위(원) 안 최근 6개월 전월세 실거래가(연립다세대·오피스텔, 지번 위치)와 네이버 부동산·다방 링크를 반환한다. 거래마다 그룹 조건(확정 조건, 없으면 분석 초안) 범위 안인지 `matchesCondition`을 붙인다. 지번이 없는 단독·다가구는 법정동 단위 통계 `dongStats`(동 중심 좌표, 계약·전세·조건 맞는 수, 월세 전체와 원룸(33㎡ 이하) 보증금·월세 중간값)로 준다. 실거래가 키가 없으면 `available: false`와 링크만 준다. |
+| 추천 범위 실거래가 | GET | `/api/workspaces/{workspaceId}/rent-deals?latitude=&longitude=&radiusMeters=500` | [REC-02, LINK-01] 추천 범위(원) 안 최근 6개월 전월세 실거래가(연립다세대·오피스텔, 지번 위치)와 네이버 부동산·다방 링크를 반환한다. 거래마다 그룹 조건(확정 조건, 없으면 분석 초안) 범위 안인지 `matchesCondition`을 붙인다. 지번이 없는 단독·다가구는 법정동 단위 통계 `dongStats`(동 중심 좌표, 계약·전세·조건 맞는 수, 월세 전체와 원룸(33㎡ 이하) 보증금·월세 중간값)로 준다. 반경은 100~1,500m로 맞추고 거래는 최대 300건을 준다. 실거래가 키가 없으면 `available: false`와 링크만 준다. |
 | LLM 위치 추천 | POST | `/api/ai/recommendations` | [REC-01] 내부 API(백엔드 → AI 서버). 익명화한 대화(`멤버1` 등)로 조건 8가지를 추출하고, 카카오 로컬로 찾은 추천 위치 최대 3곳(좌표, 반경 500m, 추천 이유)을 반환한다. |
 | 경사도 추정 | POST | `/api/ai/slope` | [LOC-01] 내부 API. 후보지에서 목적지(없으면 가까운 지하철역)까지 OpenStreetMap 기반 도보 경로를 따라 DEM(없으면 위성 고도)으로 평균·최대 경사율과 등급(완만/보통/가파름)을 반환한다. 신뢰도는 낮음이다. |
-| 차량 진입 가능 여부 추정 | POST | `/api/ai/vehicle-access` | [LOC-02] 내부 API. 팀 촬영 지점(30m 안)이면 미리 계산한 VLM 판정을, 아니면 항공사진 VLM 판정(`source` 항공사진 VLM·토지 정보), 필지 도로접면·건물 층수 규칙(`source` 토지특성…), 건물 외곽선으로 계산한 건물 사이 폭에서 담장 등 2.0m를 뺀 골목 진입 폭(`widthMeters`, 2.5m 이상 가능) 순서로 반환한다. 모두 없으면 `UNKNOWN`이다. 로드뷰 이미지는 분석하지 않는다. 촬영 지점 판정 결과 파일은 아직 없고, 항공사진 VLM은 코드와 모델이 있고 배포 전이다(2026-12-07). 지금은 도로접면·층수 규칙부터 답한다. |
+| 차량 진입 가능 여부 추정 | POST | `/api/ai/vehicle-access` | [LOC-02] 내부 API. 팀 촬영 지점(30m 안)이면 미리 계산한 VLM 판정을, 아니면 항공사진 VLM 판정(`source` 항공사진 VLM·토지 정보), 필지 도로접면·건물 층수 규칙(`source` 토지특성…), 건물 외곽선으로 계산한 건물 사이 폭에서 담장 등 2.0m를 뺀 골목 진입 폭(`widthMeters`, 2.5m 이상 가능) 순서로 반환한다. 모두 없으면 `UNKNOWN`이다. 로드뷰 이미지는 분석하지 않는다. 촬영 지점 판정 결과 파일은 아직 없다. VLM 서버가 꺼져 있거나 10초 안에 답하지 않으면 도로접면·층수 규칙이 답한다. |
 
 ## candidate
 
@@ -118,21 +123,6 @@
 |---|---|---|---|
 | 매물 검색 링크 | GET | `/api/workspaces/{workspaceId}/listing-links?candidateId=` | [LINK-01·02] 선택한 후보지 위치와 확정 조건으로 네이버 부동산·다방 검색 결과 링크를 사이트별로 만들고, 반영한 조건과 뺀 조건(`excludedConditions`)을 함께 준다. 두 사이트 모두 위치·보증금·월세·방 구조·면적을 주소로 받는다. 링크는 저장하지 않고 요청 시 만든다. 매물 데이터는 수집하지 않는다. |
 
-## minigame
-
-> 2026-12-07부터 화면에서 쓰지 않는다(기능명세서 v1.4). 투어는 미니게임 없이 시작한다. 서버 API는 남아 있고 발표 뒤 지운다.
-
-| 기능명 | Method | Endpoint | 설명 |
-|---|---|---|---|
-| 미니게임 시작 | POST | `/api/workspaces/{workspaceId}/minigames` | [GAME-01] 게임 종류(`ROULETTE` / `ROCK_PAPER_SCISSORS`), 참여 멤버, 가위바위보의 방문자 기준(`WINNER` / `LOSER`)을 받아 게임을 만들고 참여 멤버에게 알린다. 참여 멤버는 Workspace 소켓에 접속 중인 멤버만 고를 수 있다. 2명 미만이거나 진행 중인 게임이 있으면 시작할 수 없다. |
-| 진행 중인 미니게임 조회 | GET | `/api/workspaces/{workspaceId}/minigames/current` | [GAME-05] 진행 중인 게임이 있으면 반환하고 없으면 `game: null`을 반환한다. |
-| 미니게임 이력 조회 | GET | `/api/workspaces/{workspaceId}/minigames` | [GAME-06] 끝나거나 중단된 게임 목록을 최신순으로 반환한다. |
-| 미니게임 결과 조회 | GET | `/api/minigames/{gameId}` | [GAME-03] 게임 종류, 상태, 참여 멤버, 라운드 이력, 선정된 방문자를 반환한다. 결과가 확정되기 전에는 방문자를 null로, 진행 중 라운드의 선택은 비공개로 반환한다. |
-| 룰렛 추첨 | POST | `/api/minigames/{gameId}/draw` | [GAME-02] 서버가 참여 멤버 중 무작위로 1명을 방문자로 확정한다. 룰렛 회전 연출 전에 결과가 노출되지 않게 시작과 분리한다. |
-| 가위바위보 선택 제출 | POST | `/api/minigames/{gameId}/rounds/{roundNo}/choices` | [GAME-02] `{ choice: ROCK \| PAPER \| SCISSORS }`로 라운드 선택을 제출한다. 10초 안에 내지 않으면 서버가 무작위로 고른다. 전원이 제출하면 승패를 판정해 기준에 해당하는 멤버만 다음 라운드에 남긴다. 한 라운드에 중복 제출할 수 없다. |
-| 미니게임 중단 | DELETE | `/api/minigames/{gameId}` | [GAME-04] 시작한 멤버가 진행 중인 게임을 중단한다. 지우지 않고 `ABORTED`가 된 게임을 200으로 돌려준다. 참가자 이탈로 2명 미만이 되면 서버가 자동으로 중단한다. 끝난 게임의 결과는 삭제할 수 없다. |
-| 미니게임 진행 통지 | WS | `GAME_STARTED` / `ROUND_OPENED` / `ROUND_CHOICE_SUBMITTED` / `ROUND_RESULT` / `GAME_PLAYER_LEFT` / `GAME_FINISHED` / `GAME_ABORTED` | [GAME-02·04, SIG-06] 게임 중에는 투어 방이 없으므로 Workspace 소켓으로 보낸다. 시작, 라운드 개시, 누가 냈는지(무엇을 냈는지는 라운드가 끝나야 공개), 라운드 결과와 탈락자, 참가자 이탈, 최종 방문자, 중단을 참여 멤버 전원에게 동시에 보낸다. 방문자는 GAME_FINISHED에서 처음 공개한다. |
-
 ## tour
 
 | 기능명 | Method | Endpoint | 설명 |
@@ -150,7 +140,7 @@
 | ICE 서버 정보 조회 | GET | `/api/tours/{tourId}/ice-servers` | [TOUR-02 보조] STUN·TURN 서버 주소와 시간 제한 자격증명을 발급한다. `expiresAt` 전에 다시 받는다. |
 | 녹화 구간 열기 | POST | `/api/recordings/{recordingId}/segments` | [TOUR-07] 녹화는 투어를 시작할 때 서버가 만든다(요청·동의 응답·중지 API는 2026-12-06에 없앴다). 지금 호스트 화면이 녹화를 시작할 때(화면은 1분마다 새 구간을 연다. 호스트를 넘기면 새 호스트가 연다) 녹화 형식(`mimeType`, video/webm 또는 video/mp4)을 보내 구간을 열고 `{ segmentNo }`(201)를 받는다. 열려 있던 구간은 닫힌다. 지금 호스트만 열 수 있고(403 `ONLY_VISITOR_ALLOWED`), 녹화 중이 아니면 409 `RECORDING_NOT_ACTIVE`다. 첫 구간의 형식이 녹화의 `mimeType`이 된다. |
 | 녹화 조각 올리기 | PUT | `/api/recordings/{recordingId}/segments/{segmentNo}/chunks/{seq}` | [TOUR-07] 그 구간을 연 사람이 MediaRecorder 조각을 `application/octet-stream`으로 구간마다 0번부터 순서대로 올리고 `{ chunkCount, sizeBytes }`(이 구간의 값)를 받는다. 이미 받은 순번은 무시하고 건너뛴 순번은 409다. 조각은 10MB, 녹화 하나는 모든 구간을 합해 4GiB까지이며 넘으면 녹화를 끝내고 409 `RECORDING_TOO_LARGE`다. 서버는 AES-256-GCM으로 암호화해 DB에 저장한다. 구간이 닫히거나 녹화가 끝난 뒤 2분 동안은 마지막 조각을 받는다. |
-| 녹화 목록 조회 | GET | `/api/workspaces/{workspaceId}/recordings` | [TOUR-08] 다시 볼 수 있는 녹화를 최신순으로 반환한다(녹화한 방문자, 본 후보지 `candidate`(후보지 없이 시작했으면 `null`), 시작·종료 시각, 크기, 동의 기록, 자동 삭제 시각, 구간 목록 `segments`). 그룹 멤버만 조회한다. DB 저장 전에 디스크에 저장한 녹화는 0번 구간 하나로 보인다. |
+| 녹화 목록 조회 | GET | `/api/workspaces/{workspaceId}/recordings` | [TOUR-08] 다시 볼 수 있는 녹화를 최신순으로 반환한다(녹화한 방문자, 본 후보지 `candidate`(후보지 없이 시작했으면 `null`), 시작·종료 시각, 크기, 동의 기록, 자동 삭제 시각, 구간 목록 `segments`). 구간 `endedAt`은 닫힌 시각과 마지막 조각을 받은 시각 중 이른 쪽이다. 그룹 멤버만 조회한다. DB 저장 전에 디스크에 저장한 녹화는 0번 구간 하나로 보인다. |
 | 녹화 재생 티켓 받기 | POST | `/api/recordings/{recordingId}/tickets` | [TOUR-08] 끝난 녹화를 볼 재생 티켓 `{ ticket, expiresAt }`(201)을 그룹 멤버에게 준다. video 요소는 로그인 토큰을 보낼 수 없어서 영상 주소에 붙인다. 녹화 1건과 받은 회원에 묶이고 30분 동안 여러 번 쓴다. 끝나지 않은 녹화는 404다. |
 | 다시보기 대화 조회 | GET | `/api/recordings/{recordingId}/messages` | [TOUR-08] 녹화한 집보기에서 보낸 메시지(`tourId`가 같은 메시지)를 시간순으로 `{ items: [{ messageId, sender, content, deleted, createdAt, offsetMs }] }`로 반환한다. `offsetMs`는 녹화 시작 시각(투어 시작 시각과 같다)부터 보낸 시각까지(밀리초)이고 구간 사이 빈틈을 포함한다. 그룹 멤버만 보고, 끝나지 않은 녹화는 404다. |
 | 녹화 구간 영상 보기 | GET | `/api/recordings/{recordingId}/segments/{segmentNo}/video?ticket=` | [TOUR-08] 로그인 토큰 없이 재생 티켓으로 확인한다(없거나 만료·다른 녹화면 401 `RECORDING_TICKET_INVALID`, 그룹을 나갔으면 403). 구간의 조각을 복호화해 이어서 내보내고 캐시하지 않는다(`Cache-Control: no-store`, `Accept-Ranges: bytes`). `Range` 한 범위에는 206과 `Content-Range`로 그 부분만 보내고, 형식이 틀리거나 범위 밖이거나 여러 범위면 416 `RECORDING_RANGE_NOT_SATISFIABLE`이다. 조각 내용이 없으면(백업으로 되살린 녹화) 404 `RECORDING_VIDEO_MISSING`이다. (옛 `GET /api/recordings/{recordingId}/video`는 없앴다) |
