@@ -1,5 +1,8 @@
 package com.mockdata.zipfit.rentdeal;
 
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.within;
+import static org.hamcrest.Matchers.closeTo;
 import static org.hamcrest.Matchers.contains;
 import static org.hamcrest.Matchers.hasSize;
 import static org.hamcrest.Matchers.startsWith;
@@ -21,6 +24,7 @@ import java.util.List;
 import java.util.Optional;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 
 /** 추천 범위 안 전월세 실거래가 */
@@ -35,6 +39,14 @@ class RentDealIntegrationTest extends ScenarioTestSupport {
 	AddressLocator locator;
 	@MockitoBean
 	DongBoundarySource boundaries;
+	@Autowired
+	RentDealService rentDealService;
+
+	/** (lat, lon)에서 위·오른쪽으로 size만큼인 네모 경계 */
+	private static Optional<List<List<double[]>>> square(double lat, double lon, double size) {
+		return Optional.of(List.of(List.of(new double[] {lat, lon}, new double[] {lat + size, lon},
+			new double[] {lat + size, lon + size}, new double[] {lat, lon + size})));
+	}
 
 	private static Record deal(String dong, String jibun, String name, int deposit, int rent) {
 		return new Record(HousingType.ROW_HOUSE, dong, jibun, name, deposit, rent, 29.5, 3, 2015,
@@ -152,6 +164,67 @@ class RentDealIntegrationTest extends ScenarioTestSupport {
 			.andExpect(jsonPath("$.dongStats", hasSize(1)))
 			.andExpect(jsonPath("$.dongStats[0].dong").value("신당동"))
 			.andExpect(jsonPath("$.dongStats[0].boundary").doesNotExist());
+	}
+
+	@Test
+	@DisplayName("singleDong이면 위치가 속한 법정동 하나만 보고, 동 위치는 경계 가운데다")
+	void singleDong() throws Exception {
+		Scenario s = analyzedWorkspace();
+		given(source.available()).willReturn(true);
+		given(locator.available()).willReturn(true);
+		// 다른 테스트와 캐시가 겹치지 않는 좌표·시군구. 위치 지점만 신당동, 둘레는 호산동이다
+		double lat = 35.8600;
+		double lon = 128.4700;
+		given(locator.regionAt(anyDouble(), anyDouble())).willAnswer(inv ->
+			Optional.of(new Region("27291", "대구광역시 달서구", inv.getArgument(0, Double.class) == lat ? "신당동" : "호산동")));
+		given(locator.locate(anyString())).willReturn(Optional.of(new double[] {lat, lon}));
+		given(boundaries.available()).willReturn(true);
+		given(boundaries.boundaryAt(anyDouble(), anyDouble(), eq("신당동"))).willReturn(square(lat - 0.004, lon - 0.004, 0.01));
+		given(boundaries.boundaryAt(anyDouble(), anyDouble(), eq("호산동"))).willReturn(square(lat - 0.02, lon, 0.01));
+
+		mockMvc.perform(bearer(get("/api/workspaces/%d/rent-deals".formatted(s.workspaceId()))
+				.param("latitude", String.valueOf(lat)).param("longitude", String.valueOf(lon))
+				.param("singleDong", "true"), s.guest()))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.dongStats", hasSize(1)))
+			.andExpect(jsonPath("$.dongStats[0].dong").value("신당동"))
+			.andExpect(jsonPath("$.dongStats[0].latitude").value(closeTo(lat + 0.001, 1e-9)))
+			.andExpect(jsonPath("$.dongStats[0].longitude").value(closeTo(lon + 0.001, 1e-9)));
+
+		mockMvc.perform(bearer(get("/api/workspaces/%d/rent-deals".formatted(s.workspaceId()))
+				.param("latitude", String.valueOf(lat)).param("longitude", String.valueOf(lon)), s.guest()))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.dongStats[*].dong").value(contains("신당동", "호산동")));
+	}
+
+	@Test
+	@DisplayName("주변 법정동은 위치가 속한 동이 먼저, 나머지는 동 가운데가 가까운 순이고 개수를 자른다")
+	void dongsAround() {
+		given(locator.available()).willReturn(true);
+		double lat = 35.8700;
+		double lon = 128.4800;
+		// 위치 지점은 가동, 북쪽 둘레는 나동(가운데 약 1.1km), 남쪽 둘레는 다동(가운데 약 440m),
+		// 나머지 둘레는 라동(경계가 없어 동쪽 둘레 표본 500m를 가운데로 쓴다)
+		given(locator.regionAt(anyDouble(), anyDouble())).willAnswer(inv -> {
+			double la = inv.getArgument(0, Double.class);
+			double lo = inv.getArgument(1, Double.class);
+			String dong = la == lat && lo == lon ? "가동" : la > lat + 0.004 ? "나동" : la < lat - 0.004 ? "다동" : "라동";
+			return Optional.of(new Region("27292", "대구광역시 달서구", dong));
+		});
+		given(locator.locate(anyString())).willReturn(Optional.empty());
+		given(boundaries.available()).willReturn(true);
+		given(boundaries.boundaryAt(anyDouble(), anyDouble(), eq("가동"))).willReturn(square(lat - 0.002, lon - 0.002, 0.004));
+		given(boundaries.boundaryAt(anyDouble(), anyDouble(), eq("나동"))).willReturn(square(lat + 0.01, lon, 0.01));
+		given(boundaries.boundaryAt(anyDouble(), anyDouble(), eq("다동"))).willReturn(square(lat - 0.005, lon - 0.001, 0.002));
+		given(boundaries.boundaryAt(anyDouble(), anyDouble(), eq("라동"))).willReturn(Optional.empty());
+
+		List<RentDealService.DongArea> areas = rentDealService.dongsAround(lat, lon, 500, 3);
+
+		assertThat(areas).extracting(RentDealService.DongArea::dong).containsExactly("가동", "다동", "라동");
+		assertThat(areas.get(0).address()).isEqualTo("대구광역시 달서구 가동");
+		assertThat(areas.get(1).latitude()).isCloseTo(lat - 0.004, within(1e-9));
+		assertThat(rentDealService.dongsAround(lat, lon, 500, 4)).extracting(RentDealService.DongArea::dong)
+			.containsExactly("가동", "다동", "라동", "나동");
 	}
 
 	@Test

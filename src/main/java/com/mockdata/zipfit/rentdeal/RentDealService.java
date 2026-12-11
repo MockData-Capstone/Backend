@@ -30,8 +30,10 @@ import org.springframework.stereotype.Service;
  *   <li>추천 위치 중심과 반경 radius 둘레 8곳의 법정동을 구한다. 이 동들이 추천 범위이고, 지도에는 동 경계로 그린다.</li>
  *   <li>그 시군구들의 최근 몇 달 실거래가를 유형별로 받고, 그 법정동 계약만 남긴다.</li>
  *   <li>연립다세대·오피스텔은 지번 주소를 좌표로 바꿔 돌려준다. 경계와 핀이 맞도록 거리로 다시 거르지 않는다.</li>
- *   <li>단독·다가구는 지번이 없어 법정동별 통계(건수, 보증금·월세 중간값)로 돌려준다.</li>
+ *   <li>단독·다가구는 지번이 없어 법정동별 통계(건수, 보증금·월세 중간값)로 돌려준다.
+ *       동 위치는 경계의 가운데(무게중심)이고, 경계가 없거나 가운데가 경계 밖이면 카카오 동 대표 좌표다.</li>
  * </ol>
+ * singleDong이면 둘레를 보지 않고 위치가 속한 법정동 하나만 본다 (동 단위 추천·후보지).
  * 실거래가·주소 좌표·동 경계는 메모리에 담아 두고 다시 묻지 않는다 (공공데이터 하루 호출 수가 정해져 있다).
  */
 @Slf4j
@@ -41,6 +43,8 @@ public class RentDealService {
 	static final int MIN_RADIUS = 100;
 	static final int MAX_RADIUS = 1500;
 	private static final int MAX_DEALS = 300;
+	/** 범위 둘레에서 법정동을 확인하는 점 수 (45° 간격) */
+	private static final int SAMPLES = 8;
 	/** 원룸으로 볼 계약면적 상한 (㎡). 단독·다가구 통계의 원룸 줄에 쓴다 */
 	static final double ONE_ROOM_MAX_AREA = 33.0;
 	private static final ZoneId KST = ZoneId.of("Asia/Seoul");
@@ -84,7 +88,8 @@ public class RentDealService {
 		pool.shutdownNow();
 	}
 
-	public RentDealsResponse find(Long workspaceId, Long userId, double latitude, double longitude, int radiusMeters) {
+	public RentDealsResponse find(Long workspaceId, Long userId, double latitude, double longitude, int radiusMeters,
+		boolean singleDong) {
 		workspaceAccess.requireMember(workspaceId, userId);
 		int radius = Math.clamp(radiusMeters, MIN_RADIUS, MAX_RADIUS);
 		ListingFilter filter = currentFilter(workspaceId);
@@ -96,7 +101,7 @@ public class RentDealService {
 		}
 
 		AtomicBoolean partial = new AtomicBoolean(false);
-		Map<Region, double[]> regions = regionsAround(latitude, longitude, radius, partial);
+		Map<Region, double[]> regions = regionsAround(latitude, longitude, radius, singleDong ? 0 : SAMPLES, partial);
 		List<Located> located = new ArrayList<>();
 		Map<String, Future<Optional<double[]>>> points = new LinkedHashMap<>();
 		Map<Region, Future<Optional<List<List<double[]>>>>> outlines = new LinkedHashMap<>();
@@ -140,9 +145,11 @@ public class RentDealService {
 		deals.sort(Comparator.comparing(RentDealsResponse.Deal::contractDate).reversed());
 
 		List<RentDealsResponse.DongStat> dongStats = new ArrayList<>();
-		detached.forEach((region, records) ->
-			dongStats.add(dongStat(region, records, get(points.get(dongAddress(region)), partial),
-				boundaryOf(outlines.get(region)), filter)));
+		detached.forEach((region, records) -> {
+			List<List<double[]>> boundary = boundaryOf(outlines.get(region));
+			Optional<double[]> center = centerOf(boundary).or(() -> get(points.get(dongAddress(region)), partial));
+			dongStats.add(dongStat(region, records, center, boundary, filter));
+		});
 		return new RentDealsResponse(true, partial.get(), from.toString(), to.toString(), areaLinks,
 			deals.size() > MAX_DEALS ? List.copyOf(deals.subList(0, MAX_DEALS)) : deals, dongStats);
 	}
@@ -203,14 +210,115 @@ public class RentDealService {
 		return links;
 	}
 
-	/** 중심과 둘레 8곳(45° 간격)의 법정동. 값은 그 동 안에 있는 표본 좌표 (경계를 찾을 때 쓴다) */
-	private Map<Region, double[]> regionsAround(double latitude, double longitude, int radius, AtomicBoolean partial) {
+	/**
+	 * 위치 주변 법정동 (추천 위치를 동 단위로 나눌 때 쓴다). 위치가 속한 동이 먼저고, 나머지는 동 가운데가 가까운 순이다.
+	 * 동 가운데는 경계의 무게중심, 없으면 카카오 동 대표 좌표, 그것도 없으면 그 동 안 표본 좌표다.
+	 * 키가 없으면 비어 있다. 일부 조회가 실패하면 찾은 동만 준다.
+	 */
+	public List<DongArea> dongsAround(double latitude, double longitude, int radiusMeters, int limit) {
+		if (!locator.available()) {
+			return List.of();
+		}
+		AtomicBoolean partial = new AtomicBoolean(false);
+		int radius = Math.clamp(radiusMeters, MIN_RADIUS, MAX_RADIUS);
+		Map<Region, double[]> regions = regionsAround(latitude, longitude, radius, SAMPLES, partial);
+		List<DongArea> areas = new ArrayList<>();
+		for (Map.Entry<Region, double[]> entry : regions.entrySet()) {
+			Region region = entry.getKey();
+			double[] inside = entry.getValue();
+			double[] center = centerOf(boundary(region, inside).orElse(null))
+				.or(() -> locate(dongAddress(region), partial))
+				.orElse(inside);
+			areas.add(new DongArea(region.dong(), dongAddress(region), center[0], center[1]));
+		}
+		List<DongArea> rest = new ArrayList<>(areas.subList(Math.min(1, areas.size()), areas.size()));
+		rest.sort(Comparator.comparingDouble(a -> squaredDistance(latitude, longitude, a.latitude(), a.longitude())));
+		List<DongArea> ordered = new ArrayList<>(areas.subList(0, Math.min(1, areas.size())));
+		ordered.addAll(rest);
+		return List.copyOf(ordered.subList(0, Math.min(limit, ordered.size())));
+	}
+
+	/**
+	 * @param dong      법정동 (예: 신당동)
+	 * @param address   시군구와 법정동 (예: 대구광역시 달서구 신당동). 같은 이름의 동을 가를 때 쓴다
+	 * @param latitude  동 가운데 위도
+	 * @param longitude 동 가운데 경도
+	 */
+	public record DongArea(String dong, String address, double latitude, double longitude) {
+	}
+
+	private static double squaredDistance(double lat1, double lon1, double lat2, double lon2) {
+		double dLat = lat1 - lat2;
+		double dLon = (lon1 - lon2) * Math.cos(Math.toRadians(lat1));
+		return dLat * dLat + dLon * dLon;
+	}
+
+	/**
+	 * 경계의 가운데: 가장 넓은 고리의 무게중심. 오목한 동이라 무게중심이 경계 밖이면 비어 있다.
+	 * 고리 점은 [위도, 경도]이고, 동 하나 크기에서는 평면으로 셈해도 된다.
+	 */
+	static Optional<double[]> centerOf(List<List<double[]>> rings) {
+		if (rings == null || rings.isEmpty()) {
+			return Optional.empty();
+		}
+		List<double[]> largest = rings.stream().max(Comparator.comparingDouble(r -> Math.abs(signedArea(r)))).orElseThrow();
+		if (largest.size() < 3) {
+			return Optional.empty();
+		}
+		// 위경도 값이 커서 그대로 곱하면 자릿수가 깎인다. 첫 꼭짓점을 원점으로 옮겨 셈한다
+		double[] origin = largest.get(0);
+		List<double[]> ring = largest.stream().map(p -> new double[] {p[0] - origin[0], p[1] - origin[1]}).toList();
+		double area = signedArea(ring);
+		if (area == 0) {
+			return Optional.empty();
+		}
+		double cLat = 0;
+		double cLon = 0;
+		for (int i = 0; i < ring.size(); i++) {
+			double[] a = ring.get(i);
+			double[] b = ring.get((i + 1) % ring.size());
+			double cross = a[1] * b[0] - b[1] * a[0];
+			cLon += (a[1] + b[1]) * cross;
+			cLat += (a[0] + b[0]) * cross;
+		}
+		double[] center = {origin[0] + cLat / (6 * area), origin[1] + cLon / (6 * area)};
+		return contains(largest, center[0], center[1]) ? Optional.of(center) : Optional.empty();
+	}
+
+	/** 경도를 x, 위도를 y로 둔 고리 넓이 (방향에 따라 부호가 바뀐다) */
+	private static double signedArea(List<double[]> ring) {
+		double sum = 0;
+		for (int i = 0; i < ring.size(); i++) {
+			double[] a = ring.get(i);
+			double[] b = ring.get((i + 1) % ring.size());
+			sum += a[1] * b[0] - b[1] * a[0];
+		}
+		return sum / 2;
+	}
+
+	/** 점이 고리 안에 있는지 (반직선 교차 횟수) */
+	static boolean contains(List<double[]> ring, double latitude, double longitude) {
+		boolean inside = false;
+		for (int i = 0, j = ring.size() - 1; i < ring.size(); j = i++) {
+			double[] a = ring.get(i);
+			double[] b = ring.get(j);
+			if ((a[0] > latitude) != (b[0] > latitude)
+				&& longitude < (b[1] - a[1]) * (latitude - a[0]) / (b[0] - a[0]) + a[1]) {
+				inside = !inside;
+			}
+		}
+		return inside;
+	}
+
+	/** 중심과 둘레 samples곳(같은 간격)의 법정동. 값은 그 동 안에 있는 표본 좌표 (경계를 찾을 때 쓴다) */
+	private Map<Region, double[]> regionsAround(double latitude, double longitude, int radius, int samplesAround,
+		AtomicBoolean partial) {
 		Map<Region, double[]> regions = new LinkedHashMap<>();
 		double dLat = radius / 111_320.0;
 		double dLon = radius / (111_320.0 * Math.cos(Math.toRadians(latitude)));
 		List<double[]> samples = new ArrayList<>(List.of(new double[] {latitude, longitude}));
-		for (int i = 0; i < 8; i++) {
-			double a = Math.toRadians(i * 45);
+		for (int i = 0; i < samplesAround; i++) {
+			double a = 2 * Math.PI * i / samplesAround;
 			samples.add(new double[] {latitude + dLat * Math.sin(a), longitude + dLon * Math.cos(a)});
 		}
 		for (double[] p : samples) {
