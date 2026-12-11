@@ -5,6 +5,7 @@ import static org.hamcrest.Matchers.hasSize;
 import static org.hamcrest.Matchers.startsWith;
 import static org.mockito.ArgumentMatchers.anyDouble;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.BDDMockito.given;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -32,6 +33,8 @@ class RentDealIntegrationTest extends ScenarioTestSupport {
 	RentDealSource source;
 	@MockitoBean
 	AddressLocator locator;
+	@MockitoBean
+	DongBoundarySource boundaries;
 
 	private static Record deal(String dong, String jibun, String name, int deposit, int rent) {
 		return new Record(HousingType.ROW_HOUSE, dong, jibun, name, deposit, rent, 29.5, 3, 2015,
@@ -39,7 +42,7 @@ class RentDealIntegrationTest extends ScenarioTestSupport {
 	}
 
 	@Test
-	@DisplayName("원 안의 법정동 계약만 좌표로 바꿔 돌려주고, 그룹 조건 범위 안인지와 매물 사이트 링크를 붙인다")
+	@DisplayName("범위 법정동 계약을 거리와 상관없이 좌표로 바꿔 돌려주고, 그룹 조건 범위 안인지와 매물 사이트 링크·동 경계를 붙인다")
 	void dealsInRange() throws Exception {
 		Scenario s = analyzedWorkspace(); // 분석 초안: 월세 60 이하
 		given(source.available()).willReturn(true);
@@ -56,6 +59,9 @@ class RentDealIntegrationTest extends ScenarioTestSupport {
 		given(locator.locate("서울특별시 성동구 성수동2가 10-1")).willReturn(Optional.of(new double[] {LAT + 0.001, LON}));
 		given(locator.locate("서울특별시 성동구 성수동2가 11-2")).willReturn(Optional.of(new double[] {LAT, LON + 0.001}));
 		given(locator.locate("서울특별시 성동구 성수동2가 12-3")).willReturn(Optional.of(new double[] {LAT + 0.02, LON}));
+		given(boundaries.available()).willReturn(true);
+		given(boundaries.boundaryAt(anyDouble(), anyDouble(), eq("성수동2가"))).willReturn(Optional.of(List.of(
+			List.of(new double[] {LAT, LON}, new double[] {LAT + 0.01, LON}, new double[] {LAT, LON + 0.01}))));
 
 		mockMvc.perform(bearer(get("/api/workspaces/%d/rent-deals".formatted(s.workspaceId()))
 				.param("latitude", String.valueOf(LAT)).param("longitude", String.valueOf(LON)), s.guest()))
@@ -64,7 +70,7 @@ class RentDealIntegrationTest extends ScenarioTestSupport {
 			.andExpect(jsonPath("$.partial").value(false))
 			.andExpect(jsonPath("$.links[?(@.site == 'NAVER_LAND')].url").value(
 				contains(startsWith("https://fin.land.naver.com/map?center=127.056000-37.544500"))))
-			.andExpect(jsonPath("$.deals", hasSize(2))) // 먼빌라(2km)·다른 동은 빠진다
+			.andExpect(jsonPath("$.deals", hasSize(3))) // 다른 동만 빠진다. 같은 동 먼빌라(2km)는 경계 안이라 남는다
 			.andExpect(jsonPath("$.deals[?(@.name == '가까운빌라')].matchesCondition").value(contains(true)))
 			.andExpect(jsonPath("$.deals[?(@.name == '비싼빌라')].matchesCondition").value(contains(false)))
 			.andExpect(jsonPath("$.deals[?(@.name == '가까운빌라')].address").value(contains("성수동2가 10-1")))
@@ -73,7 +79,10 @@ class RentDealIntegrationTest extends ScenarioTestSupport {
 				contains(startsWith("https://fin.land.naver.com/map?center=127.056000-37.545500"))))
 			.andExpect(jsonPath("$.dongStats", hasSize(1)))
 			.andExpect(jsonPath("$.dongStats[0].dong").value("성수동2가"))
-			.andExpect(jsonPath("$.dongStats[0].count").value(0));
+			.andExpect(jsonPath("$.dongStats[0].count").value(0))
+			.andExpect(jsonPath("$.dongStats[0].boundary", hasSize(1)))
+			.andExpect(jsonPath("$.dongStats[0].boundary[0]", hasSize(3)))
+			.andExpect(jsonPath("$.dongStats[0].boundary[0][1][0]").value(LAT + 0.01));
 	}
 
 	private static Record detached(String dong, int deposit, int rent, double area) {
@@ -115,7 +124,34 @@ class RentDealIntegrationTest extends ScenarioTestSupport {
 			.andExpect(jsonPath("$.dongStats[0].monthly.medianDeposit").value(500))
 			.andExpect(jsonPath("$.dongStats[0].monthly.medianMonthlyRent").value(40))
 			.andExpect(jsonPath("$.dongStats[0].oneRoom.count").value(2)) // 33㎡ 이하
-			.andExpect(jsonPath("$.dongStats[0].oneRoom.medianMonthlyRent").value(35));
+			.andExpect(jsonPath("$.dongStats[0].oneRoom.medianMonthlyRent").value(35))
+			.andExpect(jsonPath("$.dongStats[0].boundary").doesNotExist()); // 경계 키가 없으면(available false) null
+	}
+
+	@Test
+	@DisplayName("동 경계 조회가 실패해도 실거래가는 그대로 주고, 경계만 null로 둔다")
+	void boundaryFailure() throws Exception {
+		Scenario s = analyzedWorkspace();
+		given(source.available()).willReturn(true);
+		given(locator.available()).willReturn(true);
+		// 다른 테스트와 캐시가 겹치지 않는 좌표·시군구
+		double lat = 35.8535;
+		double lon = 128.4888;
+		given(locator.regionAt(anyDouble(), anyDouble()))
+			.willReturn(Optional.of(new Region("27290", "대구광역시 달서구", "신당동")));
+		given(locator.locate(anyString())).willReturn(Optional.empty());
+		given(boundaries.available()).willReturn(true);
+		given(boundaries.boundaryAt(anyDouble(), anyDouble(), anyString()))
+			.willThrow(new RentDealException("브이월드 법정동 경계 조회 실패"));
+
+		mockMvc.perform(bearer(get("/api/workspaces/%d/rent-deals".formatted(s.workspaceId()))
+				.param("latitude", String.valueOf(lat)).param("longitude", String.valueOf(lon)), s.guest()))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.available").value(true))
+			.andExpect(jsonPath("$.partial").value(false))
+			.andExpect(jsonPath("$.dongStats", hasSize(1)))
+			.andExpect(jsonPath("$.dongStats[0].dong").value("신당동"))
+			.andExpect(jsonPath("$.dongStats[0].boundary").doesNotExist());
 	}
 
 	@Test

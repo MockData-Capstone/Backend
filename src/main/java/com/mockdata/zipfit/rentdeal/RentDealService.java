@@ -3,7 +3,6 @@ package com.mockdata.zipfit.rentdeal;
 import com.mockdata.zipfit.condition.service.ConditionService;
 import com.mockdata.zipfit.listinglink.ListingFilter;
 import com.mockdata.zipfit.listinglink.ListingSite;
-import com.mockdata.zipfit.location.GeoDistance;
 import com.mockdata.zipfit.recommendation.service.RecommendationService;
 import com.mockdata.zipfit.rentdeal.AddressLocator.Region;
 import com.mockdata.zipfit.rentdeal.RentDealSource.Record;
@@ -14,11 +13,9 @@ import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
-import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
@@ -28,14 +25,14 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
 /**
- * 추천 범위(원) 안의 전월세 실거래가를 지도에 찍을 수 있게 모은다.
+ * 추천 위치 주변 법정동의 전월세 실거래가를 지도에 찍을 수 있게 모은다.
  * <ol>
- *   <li>원 중심과 둘레 8곳의 법정동을 구한다 (원이 동·구 경계를 넘을 수 있다).</li>
+ *   <li>추천 위치 중심과 반경 radius 둘레 8곳의 법정동을 구한다. 이 동들이 추천 범위이고, 지도에는 동 경계로 그린다.</li>
  *   <li>그 시군구들의 최근 몇 달 실거래가를 유형별로 받고, 그 법정동 계약만 남긴다.</li>
- *   <li>연립다세대·오피스텔은 지번 주소를 좌표로 바꿔 원 안에 있는 계약만 돌려준다.</li>
+ *   <li>연립다세대·오피스텔은 지번 주소를 좌표로 바꿔 돌려준다. 경계와 핀이 맞도록 거리로 다시 거르지 않는다.</li>
  *   <li>단독·다가구는 지번이 없어 법정동별 통계(건수, 보증금·월세 중간값)로 돌려준다.</li>
  * </ol>
- * 실거래가와 주소 좌표는 메모리에 담아 두고 다시 묻지 않는다 (공공데이터 하루 호출 수가 정해져 있다).
+ * 실거래가·주소 좌표·동 경계는 메모리에 담아 두고 다시 묻지 않는다 (공공데이터 하루 호출 수가 정해져 있다).
  */
 @Slf4j
 @Service
@@ -50,6 +47,7 @@ public class RentDealService {
 
 	private final RentDealSource source;
 	private final AddressLocator locator;
+	private final DongBoundarySource boundaries;
 	private final WorkspaceAccess workspaceAccess;
 	private final ConditionService conditionService;
 	private final RecommendationService recommendationService;
@@ -58,11 +56,13 @@ public class RentDealService {
 	private final TtlCache<String, List<Record>> dealCache = new TtlCache<>(Duration.ofHours(12));
 	private final TtlCache<String, Optional<double[]>> pointCache = new TtlCache<>(Duration.ofDays(30));
 	private final TtlCache<String, Optional<Region>> regionCache = new TtlCache<>(Duration.ofDays(30));
+	private final TtlCache<String, Optional<List<List<double[]>>>> boundaryCache = new TtlCache<>(Duration.ofDays(30));
 	private final ExecutorService pool = Executors.newFixedThreadPool(6);
 
 	public RentDealService(
 		RentDealSource source,
 		AddressLocator locator,
+		DongBoundarySource boundaries,
 		WorkspaceAccess workspaceAccess,
 		ConditionService conditionService,
 		RecommendationService recommendationService,
@@ -71,6 +71,7 @@ public class RentDealService {
 	) {
 		this.source = source;
 		this.locator = locator;
+		this.boundaries = boundaries;
 		this.workspaceAccess = workspaceAccess;
 		this.conditionService = conditionService;
 		this.recommendationService = recommendationService;
@@ -95,12 +96,16 @@ public class RentDealService {
 		}
 
 		AtomicBoolean partial = new AtomicBoolean(false);
-		Set<Region> regions = regionsAround(latitude, longitude, radius, partial);
+		Map<Region, double[]> regions = regionsAround(latitude, longitude, radius, partial);
 		List<Located> located = new ArrayList<>();
 		Map<String, Future<Optional<double[]>>> points = new LinkedHashMap<>();
+		Map<Region, Future<Optional<List<List<double[]>>>>> outlines = new LinkedHashMap<>();
 		Map<Region, List<Record>> detached = new LinkedHashMap<>();
-		for (Region region : regions) {
+		for (Map.Entry<Region, double[]> entry : regions.entrySet()) {
+			Region region = entry.getKey();
+			double[] inside = entry.getValue();
 			detached.put(region, new ArrayList<>());
+			outlines.put(region, pool.submit(() -> boundary(region, inside)));
 			points.computeIfAbsent(dongAddress(region), a -> pool.submit(() -> locate(a, partial)));
 			for (Record r : records(region.lawdCode(), from, to, partial)) {
 				if (!region.dong().equals(r.dong())) {
@@ -127,9 +132,6 @@ public class RentDealService {
 			}
 			double lat = point.get()[0];
 			double lon = point.get()[1];
-			if (GeoDistance.meters(latitude, longitude, lat, lon) > radius) {
-				continue;
-			}
 			Record r = l.record();
 			deals.add(new RentDealsResponse.Deal(r.type().label(), r.name(), r.dong() + " " + r.jibun(), r.deposit(),
 				r.monthlyRent(), r.area(), r.floor(), r.buildYear(), r.contractDate(), lat, lon,
@@ -139,7 +141,8 @@ public class RentDealService {
 
 		List<RentDealsResponse.DongStat> dongStats = new ArrayList<>();
 		detached.forEach((region, records) ->
-			dongStats.add(dongStat(region, records, get(points.get(dongAddress(region)), partial), filter)));
+			dongStats.add(dongStat(region, records, get(points.get(dongAddress(region)), partial),
+				boundaryOf(outlines.get(region)), filter)));
 		return new RentDealsResponse(true, partial.get(), from.toString(), to.toString(), areaLinks,
 			deals.size() > MAX_DEALS ? List.copyOf(deals.subList(0, MAX_DEALS)) : deals, dongStats);
 	}
@@ -153,7 +156,7 @@ public class RentDealService {
 
 	/** 단독·다가구 계약 → 동 통계. 보증금·월세 중간값은 월세 계약(월세 0 초과)만으로 낸다 */
 	private static RentDealsResponse.DongStat dongStat(Region region, List<Record> records, Optional<double[]> center,
-		ListingFilter filter) {
+		List<List<double[]>> boundary, ListingFilter filter) {
 		List<Record> monthly = records.stream().filter(r -> r.monthlyRent() > 0).toList();
 		List<Record> oneRoom = monthly.stream()
 			.filter(r -> r.area() != null && r.area() <= ONE_ROOM_MAX_AREA).toList();
@@ -161,7 +164,7 @@ public class RentDealService {
 			.filter(r -> filter.matches(r.deposit(), r.monthlyRent(), r.area())).count();
 		return new RentDealsResponse.DongStat(region.dong(), center.map(p -> p[0]).orElse(null),
 			center.map(p -> p[1]).orElse(null), records.size(), records.size() - monthly.size(), matching,
-			prices(monthly), prices(oneRoom));
+			prices(monthly), prices(oneRoom), boundary);
 	}
 
 	private static RentDealsResponse.Prices prices(List<Record> records) {
@@ -200,9 +203,9 @@ public class RentDealService {
 		return links;
 	}
 
-	/** 원 중심과 둘레 8곳(45° 간격)의 법정동 */
-	private Set<Region> regionsAround(double latitude, double longitude, int radius, AtomicBoolean partial) {
-		Set<Region> regions = new LinkedHashSet<>();
+	/** 중심과 둘레 8곳(45° 간격)의 법정동. 값은 그 동 안에 있는 표본 좌표 (경계를 찾을 때 쓴다) */
+	private Map<Region, double[]> regionsAround(double latitude, double longitude, int radius, AtomicBoolean partial) {
+		Map<Region, double[]> regions = new LinkedHashMap<>();
 		double dLat = radius / 111_320.0;
 		double dLon = radius / (111_320.0 * Math.cos(Math.toRadians(latitude)));
 		List<double[]> samples = new ArrayList<>(List.of(new double[] {latitude, longitude}));
@@ -213,7 +216,7 @@ public class RentDealService {
 		for (double[] p : samples) {
 			String key = "%.4f,%.4f".formatted(p[0], p[1]);
 			try {
-				regionCache.get(key, () -> locator.regionAt(p[0], p[1])).ifPresent(regions::add);
+				regionCache.get(key, () -> locator.regionAt(p[0], p[1])).ifPresent(r -> regions.putIfAbsent(r, p));
 			} catch (RentDealException e) {
 				log.warn("법정동 조회 실패: {}", key, e);
 				partial.set(true);
@@ -237,6 +240,30 @@ public class RentDealService {
 			}
 		}
 		return all;
+	}
+
+	/** 법정동 경계. 키가 없거나 조회에 실패하면 비어 있다 (경계는 그림일 뿐이라 partial로 알리지 않는다) */
+	private Optional<List<List<double[]>>> boundary(Region region, double[] inside) {
+		if (!boundaries.available()) {
+			return Optional.empty();
+		}
+		try {
+			return boundaryCache.get(dongAddress(region), () -> boundaries.boundaryAt(inside[0], inside[1], region.dong()));
+		} catch (RentDealException e) {
+			log.warn("법정동 경계 조회 실패: {}", dongAddress(region), e);
+			return Optional.empty();
+		}
+	}
+
+	private static List<List<double[]>> boundaryOf(Future<Optional<List<List<double[]>>>> future) {
+		try {
+			return future.get().orElse(null);
+		} catch (InterruptedException e) {
+			Thread.currentThread().interrupt();
+			return null;
+		} catch (Exception e) {
+			return null;
+		}
 	}
 
 	private Optional<double[]> locate(String address, AtomicBoolean partial) {
