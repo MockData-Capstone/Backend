@@ -40,6 +40,7 @@ public class AnalysisWorker {
 	private final RecommendationRepository recommendationRepository;
 	private final ChatService chatService;
 	private final AiClient aiClient;
+	private final DongSplitter dongSplitter;
 	private final ApplicationEventPublisher eventPublisher;
 	private final TransactionTemplate transactionTemplate;
 	private final JsonMapper jsonMapper;
@@ -51,6 +52,7 @@ public class AnalysisWorker {
 		RecommendationRepository recommendationRepository,
 		ChatService chatService,
 		AiClient aiClient,
+		DongSplitter dongSplitter,
 		ApplicationEventPublisher eventPublisher,
 		TransactionTemplate transactionTemplate,
 		JsonMapper jsonMapper,
@@ -61,6 +63,7 @@ public class AnalysisWorker {
 		this.recommendationRepository = recommendationRepository;
 		this.chatService = chatService;
 		this.aiClient = aiClient;
+		this.dongSplitter = dongSplitter;
 		this.eventPublisher = eventPublisher;
 		this.transactionTemplate = transactionTemplate;
 		this.jsonMapper = jsonMapper;
@@ -85,7 +88,8 @@ public class AnalysisWorker {
 			fail(event.analysisId(), AnalysisFailure.NO_CONDITIONS, conditions);
 			return;
 		}
-		complete(event.analysisId(), response);
+		// 역 등 AI가 고른 위치를 그 둘레 법정동 추천으로 나눈다 (외부 API를 부르므로 트랜잭션 밖에서 한다)
+		complete(event.analysisId(), new AiRecommendationResponse(conditions, dongSplitter.split(response.places())));
 	}
 
 	/** 서버가 분석 중에 재시작되는 등으로 끝나지 않은 분석은 실패로 바꿔 다시 요청할 수 있게 한다. */

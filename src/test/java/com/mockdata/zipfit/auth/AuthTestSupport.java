@@ -28,6 +28,7 @@ import org.springframework.dao.PessimisticLockingFailureException;
 import org.springframework.http.HttpHeaders;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.http.MediaType;
+import com.mockdata.zipfit.rentdeal.AddressLocator;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
@@ -63,6 +64,9 @@ public abstract class AuthTestSupport {
 	protected PlaceSearchClient placeSearchClient;
 	@MockitoBean
 	protected BuildingClient buildingClient;
+	/** 카카오 좌표 → 법정동·주소 (실거래가, 추천 위치를 동으로 나누기). 기본은 available()=false라 추천을 동으로 나누지 않는다. */
+	@MockitoBean
+	protected AddressLocator addressLocator;
 
 	protected record Tokens(String accessToken, String refreshToken) {
 	}
