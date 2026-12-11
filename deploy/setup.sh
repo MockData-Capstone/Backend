@@ -20,7 +20,7 @@ if ! command -v aws >/dev/null 2>&1; then
 	rm -rf "$tmp"
 fi
 
-# 메모리 2GB(t3.small)에서 서버를 돌리면서 이미지를 빌드해도 모자라지 않게 스왑을 둔다.
+# 메모리 2GB(t4g.small)에서 서버를 돌리면서 이미지를 빌드해도 모자라지 않게 스왑을 둔다.
 if ! swapon --show | grep -q /swapfile; then
 	echo "==> 스왑 2GB 추가"
 	sudo fallocate -l 2G /swapfile
@@ -34,4 +34,4 @@ echo
 echo "완료. 다음 순서:"
 echo "  1) 로그아웃 후 다시 접속한다 (docker 그룹 적용)"
 echo "  2) 설정 값을 Parameter Store /zipfit/prod/ 에 넣는다 (README '설정·비밀값'). deploy.sh가 .env를 만든다"
-echo "  3) bash deploy/deploy.sh develop"
+echo "  3) bash deploy/deploy.sh main"
