@@ -15,7 +15,7 @@ public class RentDealController {
 
 	/**
 	 * 추천 범위 안 전월세 실거래가와 네이버 부동산·다방 링크. 저장하지 않으므로 GET이다.
-	 * radiusMeters는 100~1500m로 맞춘다.
+	 * 범위는 위치와 반경 radiusMeters 둘레가 걸친 법정동이다. radiusMeters는 100~1500m로 맞춘다.
 	 */
 	@GetMapping("/api/workspaces/{workspaceId}/rent-deals")
 	public RentDealsResponse find(
