@@ -94,6 +94,29 @@ class NoiseEstimatorTest {
 	}
 
 	@Test
+	@DisplayName("장소 검색 8번은 동시에 불러, 걸린 시간이 검색 하나 시간에 가깝다")
+	void searchesRunConcurrently() {
+		FakePlaces slow = new FakePlaces(Map.of(), Map.of("술집", bars(5)));
+		slow.delayMillis = 300;
+		long started = System.nanoTime();
+		NoiseResult result = new NoiseEstimator(slow).estimate(LAT, LNG).orElseThrow();
+		long elapsedMillis = (System.nanoTime() - started) / 1_000_000;
+
+		// 순서대로 부르면 8 × 300ms = 2.4초 이상 걸린다.
+		assertThat(elapsedMillis).isLessThan(1_500);
+		assertThat(result.warnings()).extracting(NoiseWarning::source).containsExactly(NoiseSource.BAR_CLUSTER);
+	}
+
+	@Test
+	@DisplayName("동시에 부른 검색 중 하나만 실패해도 원래 예외를 던져 '정보 없음'으로 둔다")
+	void oneFailedSearchFailsAll() {
+		FakePlaces partlyFailing = new FakePlaces(Map.of(), Map.of());
+		partlyFailing.failingQuery = "소방서";
+		assertThatThrownBy(() -> new NoiseEstimator(partlyFailing).estimate(LAT, LNG))
+			.isInstanceOf(IllegalStateException.class);
+	}
+
+	@Test
 	@DisplayName("거리 표시: 1km 미만은 m, 이상은 소수 첫째 자리 km")
 	void formatDistance() {
 		assertThat(NoiseEstimator.formatDistance(999)).isEqualTo("999m");
@@ -114,6 +137,8 @@ class NoiseEstimatorTest {
 		private final Map<String, List<Place>> byKeyword;
 		boolean available = true;
 		boolean fail;
+		String failingQuery;
+		long delayMillis;
 
 		FakePlaces(Map<String, List<Place>> byCategory, Map<String, List<Place>> byKeyword) {
 			this.byCategory = byCategory;
@@ -127,7 +152,8 @@ class NoiseEstimatorTest {
 
 		@Override
 		public List<Place> searchCategory(String code, double latitude, double longitude, int radius) {
-			if (fail) {
+			pause();
+			if (fail || code.equals(failingQuery)) {
 				throw new IllegalStateException("카카오 장애");
 			}
 			return byCategory.getOrDefault(code, List.of());
@@ -135,10 +161,22 @@ class NoiseEstimatorTest {
 
 		@Override
 		public List<Place> searchKeyword(String query, double latitude, double longitude, int radius) {
-			if (fail) {
+			pause();
+			if (fail || query.equals(failingQuery)) {
 				throw new IllegalStateException("카카오 장애");
 			}
 			return byKeyword.getOrDefault(query, List.of());
+		}
+
+		private void pause() {
+			if (delayMillis == 0) {
+				return;
+			}
+			try {
+				Thread.sleep(delayMillis);
+			} catch (InterruptedException e) {
+				Thread.currentThread().interrupt();
+			}
 		}
 	}
 }

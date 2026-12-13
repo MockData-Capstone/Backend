@@ -8,7 +8,12 @@ import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.function.Predicate;
+import java.util.function.Supplier;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 
@@ -53,19 +58,47 @@ public class NoiseEstimator {
 	);
 
 	private final PlaceSearchClient placeSearchClient;
+	private final ExecutorService searchPool = Executors.newFixedThreadPool(8);
 
 	/** 키가 없어 검색할 수 없으면 비어 있다("정보 없음"). */
 	public Optional<NoiseResult> estimate(double latitude, double longitude) {
 		if (!placeSearchClient.available()) {
 			return Optional.empty();
 		}
+		// 장소 검색 8번은 서로 기다릴 필요가 없어 동시에 부르고, 결과는 원래 순서(공항 → 규칙 순 → 술집)대로 모은다.
+		List<CompletableFuture<Optional<NoiseWarning>>> searches = new ArrayList<>();
+		for (NearestRule rule : NEAREST_RULES) {
+			searches.add(async(() -> nearest(rule, latitude, longitude)));
+		}
+		searches.add(async(() -> bars(latitude, longitude)));
+
 		List<NoiseWarning> warnings = new ArrayList<>();
 		nearestAirport(latitude, longitude).ifPresent(warnings::add);
-		for (NearestRule rule : NEAREST_RULES) {
-			nearest(rule, latitude, longitude).ifPresent(warnings::add);
+		for (CompletableFuture<Optional<NoiseWarning>> search : searches) {
+			join(search).ifPresent(warnings::add);
 		}
-		bars(latitude, longitude).ifPresent(warnings::add);
 		return Optional.of(NoiseResult.of(warnings));
+	}
+
+	private <T> CompletableFuture<T> async(Supplier<T> call) {
+		return CompletableFuture.supplyAsync(call, searchPool);
+	}
+
+	/** 검색이 하나라도 실패하면 원래 예외를 그대로 던져 "정보 없음"으로 둔다. */
+	private static <T> T join(CompletableFuture<T> future) {
+		try {
+			return future.join();
+		} catch (CompletionException e) {
+			if (e.getCause() instanceof RuntimeException cause) {
+				throw cause;
+			}
+			throw e;
+		}
+	}
+
+	@jakarta.annotation.PreDestroy
+	void shutdownSearchPool() {
+		searchPool.shutdownNow();
 	}
 
 	private Optional<NoiseWarning> nearestAirport(double latitude, double longitude) {
