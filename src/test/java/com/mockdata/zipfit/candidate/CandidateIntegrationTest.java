@@ -7,6 +7,7 @@ import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.BDDMockito.given;
 import static org.mockito.BDDMockito.willAnswer;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.doThrow;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
@@ -41,6 +42,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.test.context.event.ApplicationEvents;
+import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.test.context.event.RecordApplicationEvents;
 import org.springframework.test.web.servlet.ResultActions;
 
@@ -62,6 +64,8 @@ class CandidateIntegrationTest extends AuthTestSupport {
 	ApplicationEvents events;
 	@Autowired
 	LocationBackfillService locationBackfillService;
+	@Autowired
+	CandidateService candidateService;
 
 	@Test
 	@DisplayName("CAND-01 추천 위치를 후보지로 추가하면 입지 정보를 산출하고, 같은 위치는 다시 추가할 수 없다")
@@ -137,6 +141,91 @@ class CandidateIntegrationTest extends AuthTestSupport {
 			.andExpect(status().isCreated())
 			.andExpect(jsonPath("$.location.slope").doesNotExist())
 			.andExpect(jsonPath("$.location.vehicleAccess.access").exists());
+	}
+
+	@Test
+	@DisplayName("CAND-01 후보지는 입지 분석을 기다리지 않고 먼저 추가되고(analyzing), 분석이 끝나면 입지 정보가 채워진다")
+	void addFirstAnalyzeLater() throws Exception {
+		Fixture f = analyzedWorkspace();
+		doAnswer(call -> {
+			Thread.sleep(800);
+			return call.callRealMethod();
+		}).when(aiClient).estimateSlope(any());
+		ReflectionTestUtils.setField(candidateService, "analyzeAsync", true);
+		try {
+			long started = System.nanoTime();
+			Long candidateId = candidateIdOf(add(f.host(), f.workspaceId(), f.recommendationIds().get(0))
+				.andExpect(status().isCreated())
+				.andExpect(jsonPath("$.location.analyzing").value(true))
+				.andExpect(jsonPath("$.location.slope").doesNotExist()));
+			assertThat((System.nanoTime() - started) / 1_000_000).isLessThan(700);
+			mockMvc.perform(bearer(get("/api/candidates/" + candidateId), f.guest()))
+				.andExpect(jsonPath("$.location.analyzing").value(true));
+
+			String body = awaitAnalyzed(candidateId, f.guest());
+			assertThat(JsonPath.<Object>read(body, "$.location.slope.grade")).isNotNull();
+			assertThat(JsonPath.<Object>read(body, "$.location.vehicleAccess.access")).isNotNull();
+			assertThat(candidateService.isLocationAnalyzing(candidateId)).isFalse();
+		} finally {
+			ReflectionTestUtils.setField(candidateService, "analyzeAsync", false);
+		}
+	}
+
+	@Test
+	@DisplayName("CAND-01 입지를 분석하는 동안 후보지가 제외되면 결과를 버리고 오류 없이 끝난다")
+	void removedWhileAnalyzing() throws Exception {
+		Fixture f = analyzedWorkspace();
+		doAnswer(call -> {
+			Thread.sleep(500);
+			return call.callRealMethod();
+		}).when(aiClient).estimateSlope(any());
+		ReflectionTestUtils.setField(candidateService, "analyzeAsync", true);
+		try {
+			Long candidateId = candidateIdOf(add(f.host(), f.workspaceId(), f.recommendationIds().get(0))
+				.andExpect(status().isCreated()));
+			mockMvc.perform(bearer(delete("/api/candidates/" + candidateId), f.host()))
+				.andExpect(status().is2xxSuccessful());
+
+			Instant deadline = Instant.now().plusSeconds(5);
+			while (candidateService.isLocationAnalyzing(candidateId)) {
+				assertThat(Instant.now()).isBefore(deadline);
+				Thread.sleep(50);
+			}
+			assertThat(candidateRepository.findById(candidateId)).isEmpty();
+			add(f.host(), f.workspaceId(), f.recommendationIds().get(0)).andExpect(status().isCreated());
+		} finally {
+			ReflectionTestUtils.setField(candidateService, "analyzeAsync", false);
+		}
+	}
+
+	@Test
+	@DisplayName("LOC 입지 분석(경사도·진입성·일조)은 동시에 불러, 걸린 시간이 가장 느린 하나에 가깝다")
+	void locationAnalysisRunsConcurrently() throws Exception {
+		Fixture f = analyzedWorkspace();
+		doAnswer(call -> {
+			Thread.sleep(600);
+			return call.callRealMethod();
+		}).when(aiClient).estimateSlope(any());
+		doAnswer(call -> {
+			Thread.sleep(600);
+			return call.callRealMethod();
+		}).when(aiClient).estimateVehicleAccess(any());
+		given(buildingClient.available()).willReturn(true);
+		given(buildingClient.findBuildings(anyDouble(), anyDouble(), anyInt())).willAnswer(call -> {
+			Thread.sleep(600);
+			return List.of();
+		});
+
+		long started = System.nanoTime();
+		add(f.host(), f.workspaceId(), f.recommendationIds().get(0))
+			.andExpect(status().isCreated())
+			.andExpect(jsonPath("$.location.slope.grade").exists())
+			.andExpect(jsonPath("$.location.vehicleAccess.access").exists())
+			.andExpect(jsonPath("$.location.sunlight").exists());
+		long elapsedMillis = (System.nanoTime() - started) / 1_000_000;
+
+		// 순서대로 부르면 3 × 600ms = 1.8초 이상 걸린다.
+		assertThat(elapsedMillis).isLessThan(1_500);
 	}
 
 	@Test
@@ -331,6 +420,19 @@ class CandidateIntegrationTest extends AuthTestSupport {
 
 	private static Long candidateIdOf(ResultActions result) throws Exception {
 		return ((Number) JsonPath.read(result.andReturn().getResponse().getContentAsString(), "$.candidateId")).longValue();
+	}
+
+	/** 뒤에서 하는 입지 분석이 끝날 때까지 상세를 다시 읽는다. */
+	private String awaitAnalyzed(Long candidateId, String token) throws Exception {
+		Instant deadline = Instant.now().plusSeconds(5);
+		String body;
+		do {
+			assertThat(Instant.now()).isBefore(deadline);
+			Thread.sleep(50);
+			body = mockMvc.perform(bearer(get("/api/candidates/" + candidateId), token))
+				.andReturn().getResponse().getContentAsString();
+		} while (Boolean.TRUE.equals(JsonPath.read(body, "$.location.analyzing")));
+		return body;
 	}
 
 	private List<String> eventTypes() {

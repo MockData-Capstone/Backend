@@ -88,7 +88,7 @@
 
 | 기능명 | Method | Endpoint | 설명 |
 |---|---|---|---|
-| 후보지 추가 | POST | `/api/workspaces/{workspaceId}/candidates` | [CAND-01] 추천 위치(`recommendationId`)를 후보지로 추가하고 입지 정보(경사도·진입성·일조·소음)를 한 번 산출해 저장한다. 모든 멤버에게 `CANDIDATE_ADDED`로 알린다. 이미 후보지로 추가된 위치는 중복으로 추가할 수 없다. |
+| 후보지 추가 | POST | `/api/workspaces/{workspaceId}/candidates` | [CAND-01] 추천 위치(`recommendationId`)를 후보지로 추가한다. 입지 분석을 기다리지 않고 먼저 저장해 `location.analyzing: true`로 바로 응답하고 모든 멤버에게 `CANDIDATE_ADDED`로 알린다. 입지 정보(경사도·진입성·일조·소음)는 뒤에서 한 번 산출해 저장한 뒤 `CANDIDATE_UPDATED`(`location` 포함)로 알린다. 분석 중에 목록·상세·비교표를 조회하면 `location.analyzing`(비교표는 `locationAnalyzing`)이 true다. 이미 후보지로 추가된 위치는 중복으로 추가할 수 없다. |
 | 후보지 목록 조회 | GET | `/api/workspaces/{workspaceId}/candidates` | [CAND-02] 후보지 목록(위치, 입지 정보 요약, 투표 집계 요약)을 조회하고, 없으면 빈 목록을 반환한다. |
 | 후보지 상세 조회 | GET | `/api/candidates/{candidateId}` | [CAND-02, LOC-03] 후보지와 입지 정보(경사율·등급, 진입성 판정과 골목 폭, 일조·소음, 근거·출처·신뢰도)를 반환한다. |
 | 후보지 이름 수정 | PATCH | `/api/candidates/{candidateId}` | [CAND-04] `{ name }`으로 이름을 바꾸고 모든 멤버에게 `CANDIDATE_UPDATED`로 알린다. 이름은 비울 수 없다. |
