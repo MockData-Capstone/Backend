@@ -24,6 +24,11 @@ public record CandidateResponse(
 ) {
 
 	public static CandidateResponse of(Candidate candidate, VoteSummary votes) {
+		return of(candidate, votes, false);
+	}
+
+	/** @param locationAnalyzing 입지를 아직 분석하는 중이면 true (LocationResponse.analyzing) */
+	public static CandidateResponse of(Candidate candidate, VoteSummary votes, boolean locationAnalyzing) {
 		return new CandidateResponse(
 			candidate.getId(),
 			candidate.getName(),
@@ -34,7 +39,7 @@ public record CandidateResponse(
 			candidate.getRecommendationId(),
 			candidate.getAddedBy() == null ? null : MemberProfile.of(candidate.getAddedBy()),
 			candidate.getCreatedAt(),
-			LocationResponse.of(candidate.getLocation()),
+			LocationResponse.of(candidate.getLocation(), locationAnalyzing),
 			votes
 		);
 	}

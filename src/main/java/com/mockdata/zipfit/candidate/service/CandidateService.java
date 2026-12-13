@@ -7,6 +7,7 @@ import com.mockdata.zipfit.ai.dto.SlopeResponse;
 import com.mockdata.zipfit.ai.dto.VehicleAccessRequest;
 import com.mockdata.zipfit.ai.dto.VehicleAccessResponse;
 import com.mockdata.zipfit.candidate.dto.CandidateResponse;
+import com.mockdata.zipfit.candidate.dto.LocationResponse;
 import com.mockdata.zipfit.candidate.dto.VoteSummary;
 import com.mockdata.zipfit.candidate.entity.Candidate;
 import com.mockdata.zipfit.candidate.entity.LocationInfo;
@@ -29,11 +30,18 @@ import com.mockdata.zipfit.workspace.service.WorkspaceAccess;
 import java.util.Collection;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.context.event.EventListener;
 import org.springframework.core.annotation.Order;
@@ -64,10 +72,27 @@ public class CandidateService implements CandidateLookup {
 	private final ObjectProvider<VoteSummaryProvider> voteSummaryProvider;
 	private final ApplicationEventPublisher eventPublisher;
 	private final TransactionTemplate transactionTemplate;
+	/** 입지 분석 4개(경사도·진입성·일조·소음)는 서로 기다릴 필요가 없어 동시에 부른다. */
+	private final ExecutorService locationPool = Executors.newFixedThreadPool(8);
+	/** 후보지를 저장한 뒤 입지 분석을 맡는 작업. 안에서 locationPool을 기다리므로 같은 풀을 쓰지 않는다. */
+	private final ExecutorService backgroundPool = Executors.newFixedThreadPool(4);
+	/** 저장은 됐지만 입지를 아직 분석하는 중인 후보지. 서버가 다시 뜨면 비고, 빈 일조·소음은 LocationBackfillService가 채운다. */
+	private final Set<Long> analyzing = ConcurrentHashMap.newKeySet();
+
+	/** false면 입지 분석까지 끝낸 뒤 응답한다(테스트용). 운영은 true: 먼저 저장해 돌려주고 분석은 뒤에서 한다. */
+	@Value("${candidate.location-analysis-async:true}")
+	private boolean analyzeAsync = true;
+
+	@jakarta.annotation.PreDestroy
+	void shutdownLocationPool() {
+		locationPool.shutdownNow();
+		backgroundPool.shutdownNow();
+	}
 
 	/**
-	 * CAND-01 추천 위치를 후보지로 추가하고 입지 정보(경사도·진입성·일조·소음)를 산출한다.
-	 * 입지 분석은 외부 서버를 부르므로 트랜잭션 밖에서 하고, 실패한 항목은 비워 둔다("정보 없음").
+	 * CAND-01 추천 위치를 후보지로 추가한다. 입지 분석(경사도·진입성·일조·소음)은 외부 서버를 불러 10초 넘게 걸릴 수 있어
+	 * 후보지를 먼저 저장해 바로 돌려주고(location.analyzing=true), 분석은 뒤에서 한 뒤 CANDIDATE_UPDATED로 알린다.
+	 * 실패한 항목은 비워 둔다("정보 없음").
 	 */
 	public CandidateResponse add(Long workspaceId, Long userId, Long recommendationId) {
 		workspaceAccess.requireMember(workspaceId, userId);
@@ -80,23 +105,62 @@ public class CandidateService implements CandidateLookup {
 			workspaceId, recommendation.getLatitude(), recommendation.getLongitude())) {
 			throw new BusinessException(ErrorCode.DUPLICATE_CANDIDATE);
 		}
-		LocationInfo location = analyzeLocation(workspaceId, recommendation.getLatitude(), recommendation.getLongitude());
 
+		CandidateResponse added;
 		try {
-			return transactionTemplate.execute(status -> {
+			added = transactionTemplate.execute(status -> {
 				WorkspaceMember member = workspaceAccess.requireMember(workspaceId, userId);
 				Candidate saved = candidateRepository.saveAndFlush(new Candidate(
 					member.getWorkspace(), recommendation.getId(), recommendation.getPlaceName(),
 					recommendation.getLatitude(), recommendation.getLongitude(), recommendation.getKakaoPlaceId(),
-					member.getUser(), location
+					member.getUser(), null
 				));
-				CandidateResponse added = CandidateResponse.of(saved, VoteSummary.EMPTY);
-				eventPublisher.publishEvent(new WorkspaceEvent(workspaceId, CANDIDATE_ADDED, added));
-				return added;
+				analyzing.add(saved.getId());
+				CandidateResponse response = CandidateResponse.of(saved, VoteSummary.EMPTY, true);
+				eventPublisher.publishEvent(new WorkspaceEvent(workspaceId, CANDIDATE_ADDED, response));
+				return response;
 			});
 		} catch (DataIntegrityViolationException e) {
-			// 입지 분석 중에 다른 멤버가 같은 위치를 먼저 추가했다.
+			// 다른 멤버가 같은 위치를 먼저 추가했다.
 			throw new BusinessException(ErrorCode.DUPLICATE_CANDIDATE);
+		}
+		Long candidateId = added.candidateId();
+		if (!analyzeAsync) {
+			analyzeInBackground(workspaceId, candidateId, recommendation.getLatitude(), recommendation.getLongitude());
+			return transactionTemplate.execute(status -> candidateRepository.findById(candidateId)
+				.map(c -> CandidateResponse.of(c, VoteSummary.EMPTY))
+				.orElse(added));
+		}
+		try {
+			backgroundPool.execute(() -> analyzeInBackground(workspaceId, candidateId,
+				recommendation.getLatitude(), recommendation.getLongitude()));
+		} catch (RejectedExecutionException e) {
+			// 서버가 내려가는 중이다. 빈 일조·소음은 다음 시작 때 LocationBackfillService가 채운다.
+			analyzing.remove(candidateId);
+			log.warn("후보지 {} 입지 분석을 시작하지 못했다.", candidateId, e);
+		}
+		return added;
+	}
+
+	/** 입지를 아직 분석하는 중인 후보지인지 (비교표 등에서 "분석 중" 표시용) */
+	public boolean isLocationAnalyzing(Long candidateId) {
+		return analyzing.contains(candidateId);
+	}
+
+	private void analyzeInBackground(Long workspaceId, Long candidateId, double latitude, double longitude) {
+		try {
+			LocationInfo location = analyzeLocation(workspaceId, latitude, longitude);
+			transactionTemplate.executeWithoutResult(status -> candidateRepository.findById(candidateId)
+				.ifPresent(candidate -> {  // 분석하는 동안 제외됐으면 아무것도 하지 않는다.
+					candidate.analyzed(location);
+					analyzing.remove(candidateId);
+					eventPublisher.publishEvent(new WorkspaceEvent(workspaceId, CANDIDATE_UPDATED,
+						new CandidateAnalyzed(candidateId, candidate.getName(), LocationResponse.of(location))));
+				}));
+		} catch (RuntimeException e) {
+			log.warn("후보지 {} 입지 분석 결과를 저장하지 못했다.", candidateId, e);
+		} finally {
+			analyzing.remove(candidateId);
 		}
 	}
 
@@ -107,7 +171,7 @@ public class CandidateService implements CandidateLookup {
 		List<Candidate> candidates = candidateRepository.findAllByWorkspaceIdOrderByIdAsc(workspaceId);
 		Map<Long, VoteSummary> votes = summarizeVotes(candidates.stream().map(Candidate::getId).toList(), userId);
 		return candidates.stream()
-			.map(c -> CandidateResponse.of(c, votes.getOrDefault(c.getId(), VoteSummary.EMPTY)))
+			.map(c -> CandidateResponse.of(c, votes.getOrDefault(c.getId(), VoteSummary.EMPTY), isLocationAnalyzing(c.getId())))
 			.toList();
 	}
 
@@ -116,7 +180,7 @@ public class CandidateService implements CandidateLookup {
 	public CandidateResponse getCandidate(Long candidateId, Long userId) {
 		Candidate candidate = findMemberCandidate(candidateId, userId);
 		return CandidateResponse.of(candidate, summarizeVotes(List.of(candidateId), userId)
-			.getOrDefault(candidateId, VoteSummary.EMPTY));
+			.getOrDefault(candidateId, VoteSummary.EMPTY), isLocationAnalyzing(candidateId));
 	}
 
 	/** CAND-04 이름 수정 */
@@ -127,7 +191,7 @@ public class CandidateService implements CandidateLookup {
 		eventPublisher.publishEvent(new WorkspaceEvent(candidate.getWorkspace().getId(), CANDIDATE_UPDATED,
 			new CandidateRenamed(candidateId, candidate.getName())));
 		return CandidateResponse.of(candidate, summarizeVotes(List.of(candidateId), userId)
-			.getOrDefault(candidateId, VoteSummary.EMPTY));
+			.getOrDefault(candidateId, VoteSummary.EMPTY), isLocationAnalyzing(candidateId));
 	}
 
 	/** CAND-03 그룹 멤버면 누가 추가한 후보지든 제외할 수 있다(팀 결정 2026-11-24). 연관 투표도 함께 지운다. */
@@ -203,15 +267,20 @@ public class CandidateService implements CandidateLookup {
 		List<String> destinations = recommendationService.getLatestConditions(workspaceId)
 			.map(ExtractedConditions::destinations)
 			.orElse(List.of());
-		SlopeResponse slope = callSafely("경사도", () ->
+		CompletableFuture<SlopeResponse> slope = async("경사도", () ->
 			aiClient.estimateSlope(new SlopeRequest(latitude, longitude, destinations.stream().limit(3).toList())));
-		VehicleAccessResponse vehicle = callSafely("차량 진입성", () ->
+		CompletableFuture<VehicleAccessResponse> vehicle = async("차량 진입성", () ->
 			aiClient.estimateVehicleAccess(new VehicleAccessRequest(latitude, longitude)));
-		SunlightResult sunlight = callSafely("일조", () ->
+		CompletableFuture<SunlightResult> sunlight = async("일조", () ->
 			sunlightEstimator.estimate(latitude, longitude).orElse(null));
-		NoiseResult noise = callSafely("소음", () ->
+		CompletableFuture<NoiseResult> noise = async("소음", () ->
 			noiseEstimator.estimate(latitude, longitude).orElse(null));
-		return LocationInfo.of(slope, vehicle, sunlight, noise);
+		return LocationInfo.of(slope.join(), vehicle.join(), sunlight.join(), noise.join());
+	}
+
+	/** 실패하면 그 항목만 비운다(callSafely). 각 호출은 클라이언트의 읽기 시간 제한을 따른다. */
+	private <T> CompletableFuture<T> async(String item, Supplier<T> call) {
+		return CompletableFuture.supplyAsync(() -> callSafely(item, call), locationPool);
 	}
 
 	private static <T> T callSafely(String item, Supplier<T> call) {
@@ -224,6 +293,10 @@ public class CandidateService implements CandidateLookup {
 	}
 
 	public record CandidateRenamed(Long candidateId, String name) {
+	}
+
+	/** 뒤에서 끝난 입지 분석 결과. 이름 수정 통지와 같은 CANDIDATE_UPDATED로 보내고 name도 함께 담는다. */
+	public record CandidateAnalyzed(Long candidateId, String name, LocationResponse location) {
 	}
 
 	public record CandidateRemoved(Long candidateId) {
