@@ -1,11 +1,6 @@
 package com.mockdata.zipfit.candidate.service;
 
-import com.mockdata.zipfit.ai.AiClient;
 import com.mockdata.zipfit.ai.dto.ExtractedConditions;
-import com.mockdata.zipfit.ai.dto.SlopeRequest;
-import com.mockdata.zipfit.ai.dto.SlopeResponse;
-import com.mockdata.zipfit.ai.dto.VehicleAccessRequest;
-import com.mockdata.zipfit.ai.dto.VehicleAccessResponse;
 import com.mockdata.zipfit.candidate.dto.CandidateResponse;
 import com.mockdata.zipfit.candidate.dto.LocationResponse;
 import com.mockdata.zipfit.candidate.dto.VoteSummary;
@@ -18,10 +13,7 @@ import com.mockdata.zipfit.common.event.WorkspaceDeletingEvent;
 import com.mockdata.zipfit.common.event.WorkspaceEvent;
 import com.mockdata.zipfit.common.exception.BusinessException;
 import com.mockdata.zipfit.common.exception.ErrorCode;
-import com.mockdata.zipfit.location.noise.NoiseEstimator;
-import com.mockdata.zipfit.location.noise.NoiseResult;
-import com.mockdata.zipfit.location.sunlight.SunlightEstimator;
-import com.mockdata.zipfit.location.sunlight.SunlightResult;
+import com.mockdata.zipfit.location.service.LocationAnalyzer;
 import com.mockdata.zipfit.recommendation.entity.Recommendation;
 import com.mockdata.zipfit.recommendation.service.CandidateLookup;
 import com.mockdata.zipfit.recommendation.service.RecommendationService;
@@ -31,12 +23,10 @@ import java.util.Collection;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
-import java.util.function.Supplier;
 import java.util.stream.Collectors;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -48,6 +38,8 @@ import org.springframework.core.annotation.Order;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
 /** CAND-01~04 후보지, LOC-01~03 입지 정보 */
@@ -66,15 +58,11 @@ public class CandidateService implements CandidateLookup {
 	private final CandidateRepository candidateRepository;
 	private final RecommendationService recommendationService;
 	private final WorkspaceAccess workspaceAccess;
-	private final AiClient aiClient;
-	private final SunlightEstimator sunlightEstimator;
-	private final NoiseEstimator noiseEstimator;
+	private final LocationAnalyzer locationAnalyzer;
 	private final ObjectProvider<VoteSummaryProvider> voteSummaryProvider;
 	private final ApplicationEventPublisher eventPublisher;
 	private final TransactionTemplate transactionTemplate;
-	/** 입지 분석 4개(경사도·진입성·일조·소음)는 서로 기다릴 필요가 없어 동시에 부른다. */
-	private final ExecutorService locationPool = Executors.newFixedThreadPool(8);
-	/** 후보지를 저장한 뒤 입지 분석을 맡는 작업. 안에서 locationPool을 기다리므로 같은 풀을 쓰지 않는다. */
+	/** 후보지를 저장한 뒤 입지 분석을 맡는 작업. 안에서 LocationAnalyzer의 풀을 기다리므로 같은 풀을 쓰지 않는다. */
 	private final ExecutorService backgroundPool = Executors.newFixedThreadPool(4);
 	/** 저장은 됐지만 입지를 아직 분석하는 중인 후보지. 서버가 다시 뜨면 비고, 빈 일조·소음은 LocationBackfillService가 채운다. */
 	private final Set<Long> analyzing = ConcurrentHashMap.newKeySet();
@@ -85,7 +73,6 @@ public class CandidateService implements CandidateLookup {
 
 	@jakarta.annotation.PreDestroy
 	void shutdownLocationPool() {
-		locationPool.shutdownNow();
 		backgroundPool.shutdownNow();
 	}
 
@@ -153,7 +140,14 @@ public class CandidateService implements CandidateLookup {
 			transactionTemplate.executeWithoutResult(status -> candidateRepository.findById(candidateId)
 				.ifPresent(candidate -> {  // 분석하는 동안 제외됐으면 아무것도 하지 않는다.
 					candidate.analyzed(location);
-					analyzing.remove(candidateId);
+					// 커밋 전에 빼면 다른 요청이 analyzing=false인데 결과는 아직 안 보이는 상태를 읽는다.
+					// 커밋 직후, CANDIDATE_UPDATED를 보내기(AFTER_COMMIT) 전에 뺀다.
+					TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+						@Override
+						public void afterCommit() {
+							analyzing.remove(candidateId);
+						}
+					});
 					eventPublisher.publishEvent(new WorkspaceEvent(workspaceId, CANDIDATE_UPDATED,
 						new CandidateAnalyzed(candidateId, candidate.getName(), LocationResponse.of(location))));
 				}));
@@ -259,37 +253,12 @@ public class CandidateService implements CandidateLookup {
 		return provider == null || candidateIds.isEmpty() ? Map.of() : provider.summarize(candidateIds, viewerUserId);
 	}
 
-	/**
-	 * LOC-01·02 경사도의 목적지는 최근 분석에서 추출한 학교·직장이고, 없으면 AI 서버가 가장 가까운 지하철역을 쓴다.
-	 * LOC-04 일조·소음은 백엔드가 공공·지도 API로 추정한다. 키가 없거나 실패하면 그 항목만 비운다.
-	 */
+	/** LOC-01·02 경사도의 목적지는 최근 분석에서 추출한 학교·직장이고, 없으면 AI 서버가 가장 가까운 지하철역을 쓴다. */
 	private LocationInfo analyzeLocation(Long workspaceId, double latitude, double longitude) {
 		List<String> destinations = recommendationService.getLatestConditions(workspaceId)
 			.map(ExtractedConditions::destinations)
 			.orElse(List.of());
-		CompletableFuture<SlopeResponse> slope = async("경사도", () ->
-			aiClient.estimateSlope(new SlopeRequest(latitude, longitude, destinations.stream().limit(3).toList())));
-		CompletableFuture<VehicleAccessResponse> vehicle = async("차량 진입성", () ->
-			aiClient.estimateVehicleAccess(new VehicleAccessRequest(latitude, longitude)));
-		CompletableFuture<SunlightResult> sunlight = async("일조", () ->
-			sunlightEstimator.estimate(latitude, longitude).orElse(null));
-		CompletableFuture<NoiseResult> noise = async("소음", () ->
-			noiseEstimator.estimate(latitude, longitude).orElse(null));
-		return LocationInfo.of(slope.join(), vehicle.join(), sunlight.join(), noise.join());
-	}
-
-	/** 실패하면 그 항목만 비운다(callSafely). 각 호출은 클라이언트의 읽기 시간 제한을 따른다. */
-	private <T> CompletableFuture<T> async(String item, Supplier<T> call) {
-		return CompletableFuture.supplyAsync(() -> callSafely(item, call), locationPool);
-	}
-
-	private static <T> T callSafely(String item, Supplier<T> call) {
-		try {
-			return call.get();
-		} catch (RuntimeException e) {
-			log.warn("{} 산출 실패. 정보 없음으로 둔다.", item, e);
-			return null;
-		}
+		return locationAnalyzer.analyze(latitude, longitude, destinations);
 	}
 
 	public record CandidateRenamed(Long candidateId, String name) {
