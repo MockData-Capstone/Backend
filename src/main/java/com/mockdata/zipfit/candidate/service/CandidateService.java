@@ -38,6 +38,8 @@ import org.springframework.core.annotation.Order;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
 /** CAND-01~04 후보지, LOC-01~03 입지 정보 */
@@ -138,7 +140,14 @@ public class CandidateService implements CandidateLookup {
 			transactionTemplate.executeWithoutResult(status -> candidateRepository.findById(candidateId)
 				.ifPresent(candidate -> {  // 분석하는 동안 제외됐으면 아무것도 하지 않는다.
 					candidate.analyzed(location);
-					analyzing.remove(candidateId);
+					// 커밋 전에 빼면 다른 요청이 analyzing=false인데 결과는 아직 안 보이는 상태를 읽는다.
+					// 커밋 직후, CANDIDATE_UPDATED를 보내기(AFTER_COMMIT) 전에 뺀다.
+					TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+						@Override
+						public void afterCommit() {
+							analyzing.remove(candidateId);
+						}
+					});
 					eventPublisher.publishEvent(new WorkspaceEvent(workspaceId, CANDIDATE_UPDATED,
 						new CandidateAnalyzed(candidateId, candidate.getName(), LocationResponse.of(location))));
 				}));
