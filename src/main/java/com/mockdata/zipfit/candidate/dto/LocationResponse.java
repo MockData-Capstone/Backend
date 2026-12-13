@@ -12,15 +12,22 @@ import java.util.List;
 /**
  * 입지 정보 (LOC-03). 산출하지 못한 항목은 null이며 "정보 없음"으로 표시한다.
  * estimated가 true면 "추정치 — 현장 확인 필요"로 표시한다 (FR-023). 일조·소음(LOC-04)은 항상 추정치다.
+ *
+ * @param analyzing 후보지를 막 추가해 아직 입지를 분석하는 중이면 true. 이때 빈 항목은 "정보 없음"이 아니라 "분석 중"이다.
+ *                  끝나면 그룹 연결로 CANDIDATE_UPDATED(location 포함)가 온다.
  */
-public record LocationResponse(Slope slope, Vehicle vehicleAccess, Sunlight sunlight, Noise noise) {
+public record LocationResponse(Slope slope, Vehicle vehicleAccess, Sunlight sunlight, Noise noise, boolean analyzing) {
 
 	static final String SUNLIGHT_SOURCE = "브이월드 GIS건물통합정보 + 동지 태양 위치 계산";
 	static final String NOISE_SOURCE = "카카오 로컬 장소 검색 (주변 소음원 거리)";
 
 	public static LocationResponse of(LocationInfo info) {
+		return of(info, false);
+	}
+
+	public static LocationResponse of(LocationInfo info, boolean analyzing) {
 		if (info == null) {
-			return new LocationResponse(null, null, null, null);
+			return new LocationResponse(null, null, null, null, analyzing);
 		}
 		Slope slope = info.getSlopeGrade() == null ? null : new Slope(
 			info.getSlopeAveragePercent(), info.getSlopeMaxPercent(), info.getSlopeGrade(), info.getSlopeDestination(),
@@ -34,7 +41,7 @@ public record LocationResponse(Slope slope, Vehicle vehicleAccess, Sunlight sunl
 			info.getSunlightGrade(), info.getSunlightTotalMinutes(), info.getSunlightContinuousMinutes());
 		Noise noise = info.getNoiseGrade() == null ? null : new Noise(
 			info.getNoiseGrade(), info.getNoiseWarnings() == null ? List.of() : info.getNoiseWarnings(), NOISE_SOURCE, true);
-		return new LocationResponse(slope, vehicle, sunlight, noise);
+		return new LocationResponse(slope, vehicle, sunlight, noise, analyzing);
 	}
 
 	/** @param destination 경사를 잰 목적지 (학교·직장, 없으면 가장 가까운 지하철역) */

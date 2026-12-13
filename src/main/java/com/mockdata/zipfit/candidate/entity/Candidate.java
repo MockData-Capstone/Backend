@@ -93,6 +93,11 @@ public class Candidate {
 		this.location = location;
 	}
 
+	/** 후보지를 먼저 저장한 뒤 뒤에서 끝난 입지 분석 결과를 넣는다 (CAND-01). */
+	public void analyzed(LocationInfo location) {
+		this.location = location;
+	}
+
 	/** 이 기능 전에 추가된 후보지처럼 비어 있는 일조·소음만 채운다 (LOC-04). */
 	public void fillMissingSunlightAndNoise(SunlightResult sunlight, NoiseResult noise) {
 		if (location == null) {

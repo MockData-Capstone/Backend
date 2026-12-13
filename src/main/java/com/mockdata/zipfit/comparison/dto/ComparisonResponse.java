@@ -21,7 +21,8 @@ public record ComparisonResponse(Instant generatedAt, List<Row> items) {
 		LocationResponse.Vehicle vehicleAccess,
 		LocationResponse.Sunlight sunlight,
 		LocationResponse.Noise noise,
-		VoteSummary votes
+		VoteSummary votes,
+		boolean locationAnalyzing
 	) {
 	}
 }
