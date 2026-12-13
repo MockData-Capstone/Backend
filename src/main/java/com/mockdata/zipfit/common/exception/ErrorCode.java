@@ -73,6 +73,10 @@ public enum ErrorCode {
 	DUPLICATE_CANDIDATE(HttpStatus.CONFLICT, "이미 후보지로 추가된 위치입니다."),
 	CANDIDATE_NOT_FOUND(HttpStatus.NOT_FOUND, "이미 제외되었거나 없는 후보지입니다."),
 
+	// LOC 주소 검색 입지 분석
+	ADDRESS_NOT_FOUND(HttpStatus.NOT_FOUND, "주소를 찾을 수 없습니다. 도로명 주소나 지번 주소를 입력해주세요."),
+	ADDRESS_SEARCH_UNAVAILABLE(HttpStatus.SERVICE_UNAVAILABLE, "지금은 주소를 검색할 수 없습니다. 잠시 후 다시 시도해주세요."),
+
 	// VOTE 투표
 	ALREADY_VOTED(HttpStatus.CONFLICT, "이미 투표한 후보지입니다. 투표 변경을 이용해주세요."),
 	VOTE_NOT_FOUND(HttpStatus.NOT_FOUND, "아직 투표하지 않은 후보지입니다."),
