@@ -11,7 +11,7 @@ import org.springframework.web.client.RestClient;
 import org.springframework.web.client.RestClientException;
 
 /**
- * 카카오 로컬 좌표→행정구역(법정동 B), 주소→좌표. 카카오 로그인과 같은 REST API 키를 쓴다.
+ * 카카오 로컬 좌표→행정구역(법정동 B), 주소→좌표, 검색어(주소·장소 이름)→좌표·정식 주소. 카카오 로그인과 같은 REST API 키를 쓴다.
  * https://developers.kakao.com/docs/latest/ko/local/dev-guide
  */
 public class KakaoAddressLocator implements AddressLocator {
@@ -68,6 +68,55 @@ public class KakaoAddressLocator implements AddressLocator {
 		}
 	}
 
+	@Override
+	public Optional<FoundAddress> search(String query) {
+		Optional<FoundAddress> byAddress = fromAddress(call(() -> restClient.get()
+			.uri(uri -> uri.path("/search/address.json").queryParam("query", query).queryParam("size", 1).build())
+			.retrieve()
+			.body(AddressResponse.class)));
+		if (byAddress.isPresent()) {
+			return byAddress;
+		}
+		// "계명대학교"처럼 주소가 아닌 이름도 받는다. 가장 정확한 장소 하나만 쓴다.
+		return fromKeyword(call(() -> restClient.get()
+			.uri(uri -> uri.path("/search/keyword.json").queryParam("query", query).queryParam("size", 1).build())
+			.retrieve()
+			.body(KeywordResponse.class)));
+	}
+
+	/** 주소 검색 첫 결과. 건물 이름은 도로명 주소에만 있다. */
+	static Optional<FoundAddress> fromAddress(AddressResponse response) {
+		if (response == null || response.documents() == null || response.documents().isEmpty()) {
+			return Optional.empty();
+		}
+		AddressDocument d = response.documents().getFirst();
+		RoadAddress road = d.roadAddress();
+		return found(d.y(), d.x(), d.addressName(), road == null ? null : road.addressName(),
+			road == null ? null : road.buildingName());
+	}
+
+	/** 장소(키워드) 검색 첫 결과 */
+	static Optional<FoundAddress> fromKeyword(KeywordResponse response) {
+		if (response == null || response.documents() == null || response.documents().isEmpty()) {
+			return Optional.empty();
+		}
+		KeywordDocument d = response.documents().getFirst();
+		return found(d.y(), d.x(), d.addressName(), d.roadAddressName(), d.placeName());
+	}
+
+	private static Optional<FoundAddress> found(String y, String x, String address, String roadAddress, String placeName) {
+		try {
+			return Optional.of(new FoundAddress(Double.parseDouble(y), Double.parseDouble(x), address,
+				blankToNull(roadAddress), blankToNull(placeName)));
+		} catch (NumberFormatException | NullPointerException e) {
+			return Optional.empty();
+		}
+	}
+
+	private static String blankToNull(String value) {
+		return value == null || value.isBlank() ? null : value;
+	}
+
 	private static <T> T call(java.util.function.Supplier<T> request) {
 		try {
 			return request.get();
@@ -95,6 +144,32 @@ public class KakaoAddressLocator implements AddressLocator {
 	}
 
 	@JsonIgnoreProperties(ignoreUnknown = true)
-	record AddressDocument(String x, String y) {
+	record AddressDocument(
+		String x,
+		String y,
+		@JsonProperty("address_name") String addressName,
+		@JsonProperty("road_address") RoadAddress roadAddress
+	) {
+	}
+
+	@JsonIgnoreProperties(ignoreUnknown = true)
+	record RoadAddress(
+		@JsonProperty("address_name") String addressName,
+		@JsonProperty("building_name") String buildingName
+	) {
+	}
+
+	@JsonIgnoreProperties(ignoreUnknown = true)
+	record KeywordResponse(List<KeywordDocument> documents) {
+	}
+
+	@JsonIgnoreProperties(ignoreUnknown = true)
+	record KeywordDocument(
+		String x,
+		String y,
+		@JsonProperty("place_name") String placeName,
+		@JsonProperty("address_name") String addressName,
+		@JsonProperty("road_address_name") String roadAddressName
+	) {
 	}
 }

@@ -94,6 +94,11 @@ public class RentDealConfig {
 			public Optional<double[]> locate(String address) {
 				return Optional.empty();
 			}
+
+			@Override
+			public Optional<FoundAddress> search(String query) {
+				return Optional.empty();
+			}
 		};
 	}
 }
