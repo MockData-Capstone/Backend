@@ -12,6 +12,7 @@ import java.time.Instant;
  * @param content 작성자가 탈퇴했으면 null
  * @param deleted true면 "탈퇴한 사용자의 메시지입니다"로 표시한다 (AUTH-06)
  * @param tour    집보기 화면에서 보낸 메시지면 그 집보기, 아니면 null. 그룹 대화에서 집보기 메시지를 묶어 접을 때 쓴다
+ * @param place   대화에 공유한 집 주소 카드면 그 카드, 아니면 null (작성자가 탈퇴했으면 null)
  */
 public record ChatMessageResponse(
 	Long messageId,
@@ -21,7 +22,8 @@ public record ChatMessageResponse(
 	String content,
 	boolean deleted,
 	Instant createdAt,
-	TourTag tour
+	TourTag tour,
+	SharedPlaceDto place
 ) {
 
 	public static ChatMessageResponse of(ChatMessage message, TourTag tour) {
@@ -33,7 +35,8 @@ public record ChatMessageResponse(
 			message.getContent(),
 			message.isDeleted(),
 			message.getCreatedAt(),
-			tour
+			tour,
+			message.isDeleted() ? null : SharedPlaceDto.of(message.getPlace())
 		);
 	}
 

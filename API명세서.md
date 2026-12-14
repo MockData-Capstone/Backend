@@ -66,7 +66,7 @@
 | 기능명 | Method | Endpoint | 설명 |
 |---|---|---|---|
 | Workspace 소켓 접속 | WS | `/ws/workspaces?workspaceId=&token=` | [CHAT-01·02] Workspace 소켓을 연결하고 access token으로 인증한 뒤 멤버인지 확인한다. 채팅과 Workspace 실시간 동기화 이벤트(멤버·추천·후보지·투표·조건·투어)를 이 연결로 주고받는다. 다시 연결되면 「대화 기록 조회」의 after로 놓친 메시지를 받는다. |
-| 메시지 전송 | WS | `CHAT_SEND` | [CHAT-01] 클라이언트가 clientMessageId와 내용(1~1,000자)을 보내면 서버가 저장한 뒤 CHAT_MESSAGE로 멤버 전원에게 보낸다. 비어 있거나 공백뿐인 메시지는 거절하고, 같은 clientMessageId로 다시 보내면 새로 저장하지 않는다. 집보기 화면에서 보낼 때는 `tourId`를 넣는다. 그 투어가 이 Workspace에서 진행 중이고 보낸 사람이 지금 참여자여야 한다(아니면 `TOUR_NOT_FOUND`·`TOUR_NOT_IN_PROGRESS`·`NOT_TOUR_PARTICIPANT`). |
+| 메시지 전송 | WS | `CHAT_SEND` | [CHAT-01] 클라이언트가 clientMessageId와 내용(1~1,000자)을 보내면 서버가 저장한 뒤 CHAT_MESSAGE로 멤버 전원에게 보낸다. 비어 있거나 공백뿐인 메시지는 거절하고, 같은 clientMessageId로 다시 보내면 새로 저장하지 않는다. 집보기 화면에서 보낼 때는 `tourId`를 넣는다. LOC-03 주소 검색 결과를 공유할 때는 `place`(`name` 1~100자, `address` 1~200자, `latitude`, `longitude`, 선택 `vehicleAccess`·`widthMeters`·`slopeAveragePercent`·`slopeGrade`)를 함께 넣고 `content`에는 카드 내용을 한 줄로 적는다. `place` 값이 비었거나 범위를 벗어나면 `INVALID_SOCKET_MESSAGE`다. CHAT_MESSAGE와 대화 기록의 메시지에도 `place`가 담기고, 일반 메시지와 탈퇴한 회원의 메시지는 `place`가 없다. 그 투어가 이 Workspace에서 진행 중이고 보낸 사람이 지금 참여자여야 한다(아니면 `TOUR_NOT_FOUND`·`TOUR_NOT_IN_PROGRESS`·`NOT_TOUR_PARTICIPANT`). |
 | 메시지 수신 | WS | `CHAT_MESSAGE` | [CHAT-01] 저장된 메시지를 멤버 전원에게 보낸다. 보낸 사람도 받으며, clientMessageId로 전송 중이던 메시지를 확정 상태로 바꾼다. 집보기 화면에서 보낸 메시지는 `tour: { tourId, visitor, candidate }`가 있고 아니면 `null`이다. `visitor`는 투어를 시작한 사람이다. |
 | 대화 기록 조회 | GET | `/api/workspaces/{workspaceId}/messages?before=&after=&size=` | [CHAT-02] 채팅 기록을 시간순 커서 페이지(기본 50, 최대 100개)로 반환한다. before로 이전 기록을, after로 재연결 뒤 놓친 메시지를 받는다. 멤버가 아니면 조회할 수 없고, 기록이 없으면 빈 목록을 반환한다. 항목에는 `CHAT_MESSAGE`와 같은 `tour`가 있다. |
 
@@ -88,7 +88,7 @@
 
 | 기능명 | Method | Endpoint | 설명 |
 |---|---|---|---|
-| 후보지 추가 | POST | `/api/workspaces/{workspaceId}/candidates` | [CAND-01] 추천 위치(`recommendationId`)를 후보지로 추가한다. 입지 분석을 기다리지 않고 먼저 저장해 `location.analyzing: true`로 바로 응답하고 모든 멤버에게 `CANDIDATE_ADDED`로 알린다. 입지 정보(경사도·진입성·일조·소음)는 뒤에서 한 번 산출해 저장한 뒤 `CANDIDATE_UPDATED`(`location` 포함)로 알린다. 분석 중에 목록·상세·비교표를 조회하면 `location.analyzing`(비교표는 `locationAnalyzing`)이 true다. 이미 후보지로 추가된 위치는 중복으로 추가할 수 없다. |
+| 후보지 추가 | POST | `/api/workspaces/{workspaceId}/candidates` | [CAND-01] 추천 위치(`{ recommendationId }`) 또는 LOC-03 주소 검색으로 확인한 집 주소(`{ address }`, 1~100자)를 후보지로 추가한다. 둘 중 하나만 주고, 둘 다 주거나 둘 다 없으면 400이다. 주소로 추가하면 이름은 건물·장소 이름, 없으면 도로명(없으면 지번) 주소이고, 주소를 찾지 못하면 404 `ADDRESS_NOT_FOUND`, 카카오 호출에 실패하면 503 `ADDRESS_SEARCH_UNAVAILABLE`이다. 입지 분석을 기다리지 않고 먼저 저장해 `location.analyzing: true`로 바로 응답하고 모든 멤버에게 `CANDIDATE_ADDED`로 알린다. 입지 정보(경사도·진입성·일조·소음)는 뒤에서 한 번 산출해 저장한 뒤 `CANDIDATE_UPDATED`(`location` 포함)로 알린다. 분석 중에 목록·상세·비교표를 조회하면 `location.analyzing`(비교표는 `locationAnalyzing`)이 true다. 이미 후보지로 추가된 위치는 중복으로 추가할 수 없다. |
 | 후보지 목록 조회 | GET | `/api/workspaces/{workspaceId}/candidates` | [CAND-02] 후보지 목록(위치, 입지 정보 요약, 투표 집계 요약)을 조회하고, 없으면 빈 목록을 반환한다. |
 | 주소 검색 입지 분석 | GET | `/api/locations/analysis?address=&workspaceId=` | [LOC-03] 검색창에 넣은 주소(도로명·지번, 찾지 못하면 장소 이름으로 다시 찾는다, 1~100자)를 카카오로 좌표와 정식 주소로 바꾸고, 그 좌표의 입지 정보를 후보지와 같은 형식으로 반환한다: `query`, `address`(지번), `roadAddress`, `placeName`(장소 이름 또는 건물 이름), `latitude`, `longitude`, `destinations`, `location`(`slope`·`vehicleAccess`·`sunlight`·`noise`, 산출 실패 항목은 null). `workspaceId`(선택)를 주면 그 그룹 최근 분석의 목적지(최대 3곳)까지 경사를 재고, 없으면 가장 가까운 지하철역까지 잰다. 저장하지 않는다. 주소를 찾지 못하면 404 `ADDRESS_NOT_FOUND`, 카카오 키가 없거나 호출에 실패하면 503 `ADDRESS_SEARCH_UNAVAILABLE`, 그룹 멤버가 아니면 403, 주소가 비었거나 100자를 넘으면 400이다. AI 서버를 부르므로 수십 초 걸릴 수 있다. |
 | 후보지 상세 조회 | GET | `/api/candidates/{candidateId}` | [CAND-02, LOC-03] 후보지와 입지 정보(경사율·등급, 진입성 판정과 골목 폭, 일조·소음, 근거·출처·신뢰도)를 반환한다. |
@@ -99,7 +99,7 @@
 
 | 기능명 | Method | Endpoint | 설명 |
 |---|---|---|---|
-| 비교표 조회 | GET, POST | `/api/workspaces/{workspaceId}/comparisons?candidateIds=` | [CMP-01] 요청할 때마다 최신 후보지 입지 정보로 비교표(경사도, 진입성, 일조, 소음, 투표 집계)를 만든다. 비교표는 저장하지 않으며 GET과 POST의 결과는 같다. 후보지가 2개 미만이면 409다. |
+| 비교표 조회 | GET, POST | `/api/workspaces/{workspaceId}/comparisons?candidateIds=` | [CMP-01] 요청할 때마다 최신 후보지 입지 정보로 비교표(경사도, 진입성, 일조, 소음, 투표 집계)를 만든다. 각 줄의 `recommendationId`가 null이면 검색한 집 주소로 추가한 후보지다. 비교표는 저장하지 않으며 GET과 POST의 결과는 같다. 후보지가 2개 미만이면 409다. |
 
 ## vote
 

@@ -27,6 +27,7 @@ class ComparisonIntegrationTest extends ScenarioTestSupport {
 			.andExpect(status().isOk())
 			.andExpect(jsonPath("$.generatedAt").exists())
 			.andExpect(jsonPath("$.items.length()").value(3))
+			.andExpect(jsonPath("$.items[0].recommendationId").exists())
 			.andExpect(jsonPath("$.items[0].slope.grade").exists())
 			.andExpect(jsonPath("$.items[0].slope.estimated").value(true))
 			.andExpect(jsonPath("$.items[0].vehicleAccess.access").exists())

@@ -49,7 +49,8 @@ public class AddressLocationService {
 		return AddressLocationResponse.of(trimmed, found, destinations, location);
 	}
 
-	private FoundAddress find(String query) {
+	/** 주소(또는 장소 이름)의 좌표와 정식 주소. CAND-01 주소로 후보지 추가에도 쓴다. */
+	public FoundAddress find(String query) {
 		if (!addressLocator.available()) {
 			throw new BusinessException(ErrorCode.ADDRESS_SEARCH_UNAVAILABLE);
 		}

@@ -2,6 +2,7 @@ package com.mockdata.zipfit.chat.service;
 
 import com.mockdata.zipfit.chat.dto.ChatMessageResponse;
 import com.mockdata.zipfit.chat.dto.ChatMessageResponse.TourTag;
+import com.mockdata.zipfit.chat.dto.SharedPlaceDto;
 import com.mockdata.zipfit.chat.entity.ChatMessage;
 import com.mockdata.zipfit.chat.repository.ChatMessageRepository;
 import com.mockdata.zipfit.common.dto.CursorPage;
@@ -63,6 +64,15 @@ public class ChatService {
 	 */
 	@Transactional
 	public SendResult send(Long workspaceId, Long userId, String clientMessageId, String content, Long tourId) {
+		return send(workspaceId, userId, clientMessageId, content, tourId, null);
+	}
+
+	/**
+	 * 집 주소 카드(place)를 함께 보낸다. 카드 값이 비었거나 범위를 벗어나면 INVALID_SOCKET_MESSAGE.
+	 */
+	@Transactional
+	public SendResult send(Long workspaceId, Long userId, String clientMessageId, String content, Long tourId,
+		SharedPlaceDto place) {
 		// 메시지 저장·응답에 Workspace와 작성자가 필요하므로 멤버와 함께 한 번에 가져온다.
 		WorkspaceMember member = workspaceAccess.requireMemberWithWorkspaceAndUser(workspaceId, userId);
 		if (clientMessageId == null || clientMessageId.isBlank()
@@ -81,10 +91,14 @@ public class ChatService {
 		if (content.length() > ChatMessage.CONTENT_MAX_LENGTH) {
 			throw new BusinessException(ErrorCode.MESSAGE_TOO_LONG);
 		}
+		if (place != null && !place.valid()) {
+			throw new BusinessException(ErrorCode.INVALID_SOCKET_MESSAGE);
+		}
 		TourTag tour = tourId == null ? null : tagOf(requireTourParticipant(workspaceId, tourId, userId));
 
 		ChatMessage message = messageRepository.saveAndFlush(
-			new ChatMessage(member.getWorkspace(), member.getUser(), clientMessageId, content, tourId)
+			new ChatMessage(member.getWorkspace(), member.getUser(), clientMessageId, content, tourId,
+				place == null ? null : place.toEntity())
 		);
 		member.getWorkspace().touch(Instant.now());
 		ChatMessageResponse response = ChatMessageResponse.of(message, tour);
