@@ -32,6 +32,9 @@ public class CandidateController {
 		@PathVariable Long workspaceId,
 		@Valid @RequestBody AddCandidateRequest request
 	) {
+		if (request.recommendationId() == null) {
+			return candidateService.addByAddress(workspaceId, userId, request.address());
+		}
 		return candidateService.add(workspaceId, userId, request.recommendationId());
 	}
 

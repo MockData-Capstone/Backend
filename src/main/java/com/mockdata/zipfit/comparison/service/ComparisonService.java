@@ -45,7 +45,7 @@ public class ComparisonService {
 			.map(c -> {
 				LocationResponse location = LocationResponse.of(c.getLocation());
 				return new ComparisonResponse.Row(
-					c.getId(), c.getName(), c.getLatitude(), c.getLongitude(), location.slope(), location.vehicleAccess(),
+					c.getId(), c.getName(), c.getRecommendationId(), c.getLatitude(), c.getLongitude(), location.slope(), location.vehicleAccess(),
 					location.sunlight(), location.noise(), votes.getOrDefault(c.getId(), VoteSummary.EMPTY),
 					candidateService.isLocationAnalyzing(c.getId())
 				);

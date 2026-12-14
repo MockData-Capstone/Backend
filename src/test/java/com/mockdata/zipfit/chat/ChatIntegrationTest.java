@@ -9,6 +9,9 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import com.jayway.jsonpath.JsonPath;
 import com.mockdata.zipfit.auth.AuthTestSupport;
+import com.mockdata.zipfit.ai.dto.SlopeGrade;
+import com.mockdata.zipfit.ai.dto.VehicleAccess;
+import com.mockdata.zipfit.chat.dto.SharedPlaceDto;
 import com.mockdata.zipfit.chat.repository.ChatMessageRepository;
 import com.mockdata.zipfit.chat.service.ChatService;
 import com.mockdata.zipfit.chat.socket.WorkspaceSessionRegistry;
@@ -82,6 +85,64 @@ class ChatIntegrationTest extends AuthTestSupport {
 		assertThat(JsonPath.<Integer>read(hostSocket.next(), "$.data.messageId")).isEqualTo(messageId);
 		assertThat(guestSocket.poll(Duration.ofMillis(300))).isNull();
 		assertThat(messageRepository.count()).isEqualTo(1);
+	}
+
+	@Test
+	@DisplayName("LOC-03 집 주소 카드를 공유하면 CHAT_MESSAGE와 대화 기록에 place가 담기고, 일반 메시지는 place가 없다")
+	void sharePlace() throws Exception {
+		String host = signupLocal("host@zipfit.com", "password1", "호스트").accessToken();
+		String guest = signupLocal("guest@zipfit.com", "password1", "손님").accessToken();
+		Long id = createWorkspace(host, "채팅방");
+		join(guest, issueInvitation(host, id));
+		TestSocket hostSocket = connectWorkspace(id, host, "host@zipfit.com");
+		TestSocket guestSocket = connectWorkspace(id, guest, "guest@zipfit.com");
+
+		hostSocket.send("""
+			{"type":"CHAT_SEND","data":{"clientMessageId":"p-1","content":"📍 대명빌라(대구 남구 명덕로 100) · 차량 진입 가능",
+			"place":{"name":"대명빌라","address":"대구 남구 명덕로 100","latitude":35.8501,"longitude":128.5802,
+			"vehicleAccess":"POSSIBLE","widthMeters":4.2,"slopeAveragePercent":3.5,"slopeGrade":"GENTLE"}}}""");
+
+		String received = guestSocket.next();
+		assertThat(JsonPath.<String>read(received, "$.data.place.name")).isEqualTo("대명빌라");
+		assertThat(JsonPath.<String>read(received, "$.data.place.address")).isEqualTo("대구 남구 명덕로 100");
+		assertThat(JsonPath.<Double>read(received, "$.data.place.latitude")).isEqualTo(35.8501);
+		assertThat(JsonPath.<String>read(received, "$.data.place.vehicleAccess")).isEqualTo("POSSIBLE");
+		assertThat(JsonPath.<Double>read(received, "$.data.place.widthMeters")).isEqualTo(4.2);
+		assertThat(JsonPath.<String>read(received, "$.data.place.slopeGrade")).isEqualTo("GENTLE");
+
+		// 판정을 못 한 항목은 비워 보낼 수 있다
+		hostSocket.send("""
+			{"type":"CHAT_SEND","data":{"clientMessageId":"p-2","content":"📍 명덕로 102",
+			"place":{"name":"명덕로 102","address":"대구 남구 명덕로 102","latitude":35.85,"longitude":128.58}}}""");
+		assertThat(JsonPath.<String>read(guestSocket.next(), "$.data.place.name")).isEqualTo("명덕로 102");
+		hostSocket.send("{\"type\":\"CHAT_SEND\",\"data\":{\"clientMessageId\":\"c-1\",\"content\":\"좋네요\"}}");
+		guestSocket.next();
+
+		mockMvc.perform(bearer(get("/api/workspaces/%d/messages".formatted(id)), guest))
+			.andExpect(jsonPath("$.items[0].place.name").value("대명빌라"))
+			.andExpect(jsonPath("$.items[0].place.slopeAveragePercent").value(3.5))
+			.andExpect(jsonPath("$.items[1].place.vehicleAccess").doesNotExist())
+			.andExpect(jsonPath("$.items[2].place").doesNotExist());
+	}
+
+	@Test
+	@DisplayName("LOC-03 집 주소 카드에 이름·주소·좌표가 없거나 범위를 벗어나면 INVALID_SOCKET_MESSAGE로 거절한다")
+	void rejectsInvalidPlace() throws Exception {
+		String host = signupLocal("host@zipfit.com", "password1", "호스트").accessToken();
+		Long id = createWorkspace(host, "채팅방");
+		TestSocket socket = connectWorkspace(id, host, "host@zipfit.com");
+
+		for (String place : new String[] {
+			"{\"name\":\" \",\"address\":\"대구\",\"latitude\":35.8,\"longitude\":128.5}",
+			"{\"name\":\"집\",\"address\":\"대구\",\"latitude\":95,\"longitude\":128.5}",
+			"{\"name\":\"집\",\"address\":\"대구\",\"longitude\":128.5}",
+			"{\"name\":\"%s\",\"address\":\"대구\",\"latitude\":35.8,\"longitude\":128.5}".formatted("가".repeat(101)),
+			"{\"name\":\"집\",\"address\":\"대구\",\"latitude\":35.8,\"longitude\":128.5,\"vehicleAccess\":\"MAYBE\"}",
+		}) {
+			socket.send("{\"type\":\"CHAT_SEND\",\"data\":{\"clientMessageId\":\"p\",\"content\":\"집\",\"place\":%s}}".formatted(place));
+			assertThat(JsonPath.<String>read(socket.next(), "$.data.code")).as(place).isEqualTo(ErrorCode.INVALID_SOCKET_MESSAGE.name());
+		}
+		assertThat(messageRepository.count()).isZero();
 	}
 
 	@Test
@@ -175,13 +236,18 @@ class ChatIntegrationTest extends AuthTestSupport {
 		join(guest, issueInvitation(host, id));
 		Long guestId = userRepository.findByEmailAndPasswordIsNotNull("guest@zipfit.com").orElseThrow().getId();
 		chatService.send(id, guestId, "c-1", "곧 탈퇴할게요");
+		chatService.send(id, guestId, "c-2", "📍 대명빌라", null, new SharedPlaceDto("대명빌라", "대구 남구 명덕로 100",
+			35.8501, 128.5802, VehicleAccess.POSSIBLE, 4.2, 3.5, SlopeGrade.GENTLE));
 
 		mockMvc.perform(bearer(delete("/api/users/me"), guest)).andExpect(status().isNoContent());
 
 		mockMvc.perform(bearer(get("/api/workspaces/%d/messages".formatted(id)), host))
 			.andExpect(jsonPath("$.items[0].deleted").value(true))
 			.andExpect(jsonPath("$.items[0].content").doesNotExist())
-			.andExpect(jsonPath("$.items[0].sender").doesNotExist());
+			.andExpect(jsonPath("$.items[0].sender").doesNotExist())
+			.andExpect(jsonPath("$.items[1].deleted").value(true))
+			.andExpect(jsonPath("$.items[1].place").doesNotExist());
+		assertThat(messageRepository.findAll()).allSatisfy(m -> assertThat(m.getPlace()).isNull());
 	}
 
 	private Long createWorkspace(String accessToken, String name) throws Exception {

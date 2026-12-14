@@ -44,8 +44,13 @@ public interface ChatMessageRepository extends JpaRepository<ChatMessage, Long> 
 	@Query("delete from ChatMessage m where m.workspace.id = :workspaceId")
 	int deleteAllByWorkspaceId(Long workspaceId);
 
-	/** 탈퇴한 작성자의 메시지에서 작성자와 내용을 지운다. */
+	/** 탈퇴한 작성자의 메시지에서 작성자와 내용(공유한 집 주소 카드 포함)을 지운다. */
 	@Modifying(flushAutomatically = true)
-	@Query("update ChatMessage m set m.sender = null, m.content = null, m.deleted = true where m.sender.id = :senderId")
+	@Query("""
+		update ChatMessage m set m.sender = null, m.content = null, m.deleted = true,
+			m.place.name = null, m.place.address = null, m.place.latitude = null, m.place.longitude = null,
+			m.place.vehicleAccess = null, m.place.widthMeters = null, m.place.slopeAveragePercent = null,
+			m.place.slopeGrade = null
+		where m.sender.id = :senderId""")
 	int anonymizeBySenderId(Long senderId);
 }
