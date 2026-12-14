@@ -16,6 +16,8 @@ import java.util.List;
 import lombok.RequiredArgsConstructor;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.context.event.EventListener;
+import org.springframework.core.Ordered;
+import org.springframework.core.annotation.Order;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -108,19 +110,25 @@ public class MemberService {
 	}
 
 	/**
-	 * AUTH-06 회원 탈퇴.
-	 * 다른 멤버가 있는 Workspace의 호스트면 탈퇴를 막고(위임 후 탈퇴), 혼자 남은 Workspace는 삭제하고, 나머지에서는 나간다.
-	 * 막아야 하면 아무것도 바꾸기 전에 예외를 던진다.
+	 * AUTH-06 다른 멤버가 있는 Workspace의 호스트면 탈퇴를 막는다(위임 후 탈퇴).
+	 * 다른 도메인의 탈퇴 정리(채팅 익명화·녹화 삭제 등)보다 먼저 돌아야, 막힐 탈퇴가 그 작업을 다 하고 롤백하느라 늦게 답하지 않는다.
 	 */
 	@EventListener
+	@Order(Ordered.HIGHEST_PRECEDENCE)
 	@Transactional
-	public void onUserWithdrawing(UserWithdrawingEvent event) {
-		List<WorkspaceMember> memberships = memberRepository.findAllByUserId(event.userId());
-		for (WorkspaceMember membership : memberships) {
+	public void checkUserCanWithdraw(UserWithdrawingEvent event) {
+		for (WorkspaceMember membership : memberRepository.findAllByUserId(event.userId())) {
 			if (membership.isHost() && memberRepository.countByWorkspaceId(membership.getWorkspace().getId()) > 1) {
 				throw new BusinessException(ErrorCode.HOST_DELEGATION_REQUIRED);
 			}
 		}
+	}
+
+	/** AUTH-06 회원 탈퇴. 혼자 남은 Workspace는 삭제하고, 나머지에서는 나간다. 막을지는 {@link #checkUserCanWithdraw}가 먼저 본다. */
+	@EventListener
+	@Transactional
+	public void onUserWithdrawing(UserWithdrawingEvent event) {
+		List<WorkspaceMember> memberships = memberRepository.findAllByUserId(event.userId());
 		for (WorkspaceMember membership : memberships) {
 			if (membership.isHost()) {
 				workspaceService.deleteWithChildren(membership.getWorkspace().getId());

@@ -34,7 +34,7 @@ public class RecordingSegment {
 	@Column(name = "segment_no", nullable = false)
 	private int segmentNo;
 
-	@Column(nullable = false)
+	/** 녹화자가 탈퇴하면 비운다(그 녹화는 DELETING이 되어 곧 지워진다). */
 	private Long recorderUserId;
 
 	@Column(nullable = false, length = 20)
@@ -75,7 +75,7 @@ public class RecordingSegment {
 	}
 
 	public boolean isRecorder(Long userId) {
-		return recorderUserId.equals(userId);
+		return userId != null && userId.equals(recorderUserId);
 	}
 
 	/** 닫힌 직후 잠깐은 늦게 온 조각을 받는다(이전 기기가 녹화를 멈추며 남은 조각을 올린다). */

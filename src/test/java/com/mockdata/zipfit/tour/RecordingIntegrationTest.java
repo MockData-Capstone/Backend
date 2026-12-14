@@ -450,14 +450,38 @@ class RecordingIntegrationTest extends ScenarioTestSupport {
 		uploadChunk(third, second, 1, 0, "clip");
 		mockMvc.perform(bearer(delete("/api/tours/" + tourId), third)).andExpect(status().isNoContent());
 
+		// 조각은 탈퇴 응답 뒤 백그라운드에서 지운다.
 		mockMvc.perform(bearer(delete("/api/users/me"), third)).andExpect(status().isNoContent());
+		awaitPurged(second);
 		assertThat(recordingRepository.findById(second)).isEmpty();
 		assertThat(rowsOf(second)).isZero();
 		assertThat(recordingRepository.findById(first)).isPresent();
 
 		mockMvc.perform(bearer(delete("/api/users/me"), guest)).andExpect(status().isNoContent());
+		awaitPurged(first);
 		assertThat(recordingRepository.findById(first)).isEmpty();
 		assertThat(rowsOf(first)).isZero();
+	}
+
+	@Test
+	@DisplayName("AUTH-06 지울 녹화(DELETING)는 목록·재생에서 바로 빠지고, 정리하면 조각까지 지운다. 녹화자가 지워져도 남아 있을 수 있다")
+	void deletingRecordingHiddenThenPurged() throws Exception {
+		Long clip = recordedClip();
+		jdbcTemplate.update("update tour_recording set status = 'DELETING', recorder_user_id = null where id = ?", clip);
+		jdbcTemplate.update("update recording_segment set recorder_user_id = null where recording_id = ?", clip);
+
+		mockMvc.perform(bearer(get("/api/workspaces/%d/recordings".formatted(workspaceId)), third))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.items.length()").value(0));
+		video(third, clip, 0).andExpect(status().isNotFound());
+		mockMvc.perform(bearer(delete("/api/recordings/" + clip), host))
+			.andExpect(status().isNotFound())
+			.andExpect(jsonPath("$.code").value(ErrorCode.RECORDING_NOT_FOUND.name()));
+
+		assertThat(recordingService.purgeDeleting()).isEqualTo(1);
+		assertThat(recordingRepository.findById(clip)).isEmpty();
+		assertThat(rowsOf(clip)).isZero();
+		assertThat(recordingService.purgeDeleting()).isZero();
 	}
 
 	@Test
@@ -544,6 +568,13 @@ class RecordingIntegrationTest extends ScenarioTestSupport {
 		uploadChunk(guest, recordingId, 0, 0, "clip");
 		endTour();
 		return recordingId;
+	}
+
+	/** 탈퇴 뒤 백그라운드 삭제가 끝날 때까지 기다린다(최대 10초). */
+	private void awaitPurged(Long id) throws InterruptedException {
+		for (int i = 0; i < 100 && (recordingRepository.findById(id).isPresent() || rowsOf(id) > 0); i++) {
+			Thread.sleep(100);
+		}
 	}
 
 	/** 녹화 1건의 조각·구간·동의 기록 행 수 */

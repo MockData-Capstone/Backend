@@ -1,6 +1,10 @@
 package com.mockdata.zipfit.workspace;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.clearInvocations;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
@@ -10,6 +14,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import com.jayway.jsonpath.JsonPath;
 import com.mockdata.zipfit.auth.AuthTestSupport;
+import com.mockdata.zipfit.chat.service.ChatService;
 import com.mockdata.zipfit.common.event.WorkspaceEvent;
 import com.mockdata.zipfit.common.exception.ErrorCode;
 import com.mockdata.zipfit.workspace.entity.Invitation;
@@ -21,6 +26,7 @@ import java.util.List;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.test.context.event.ApplicationEvents;
 import org.springframework.test.context.event.RecordApplicationEvents;
 import org.springframework.test.web.servlet.ResultActions;
@@ -35,6 +41,8 @@ class WorkspaceIntegrationTest extends AuthTestSupport {
 	InvitationRepository invitationRepository;
 	@Autowired
 	ApplicationEvents events;
+	@MockitoSpyBean
+	ChatService chatService;
 
 	@Test
 	@DisplayName("WS-01 생성자가 호스트가 되고, 이름이 비었거나 30자를 넘으면 만들 수 없다")
@@ -310,6 +318,20 @@ class WorkspaceIntegrationTest extends AuthTestSupport {
 		mockMvc.perform(get("/api/invitations/" + token))
 			.andExpect(status().isGone());
 		assertThat(eventTypes(id)).contains(WorkspaceEventTypes.WORKSPACE_DELETED);
+	}
+
+	@Test
+	@DisplayName("AUTH-06 탈퇴를 막을 때는 다른 도메인의 탈퇴 정리(채팅 익명화 등)를 하기 전에 막는다")
+	void withdrawBlockedBeforeOtherCleanup() throws Exception {
+		String host = signupLocal("host@zipfit.com", "password1", "호스트").accessToken();
+		String guest = signupLocal("guest@zipfit.com", "password1", "손님").accessToken();
+		join(guest, issueInvitation(host, createWorkspace(host, "탈퇴방")));
+		clearInvocations(chatService);
+
+		mockMvc.perform(bearer(delete("/api/users/me"), host))
+			.andExpect(status().isConflict())
+			.andExpect(jsonPath("$.code").value(ErrorCode.HOST_DELEGATION_REQUIRED.name()));
+		verify(chatService, never()).onUserWithdrawing(any());
 	}
 
 	@Test

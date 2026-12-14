@@ -37,17 +37,18 @@ public class TourRecording {
 	@GeneratedValue(strategy = GenerationType.IDENTITY)
 	private Long id;
 
-	@Column(name = "workspace_id", nullable = false)
+	/** Workspace가 지워지면 비운다(그 녹화는 DELETING이 되어 곧 지워진다). */
+	@Column(name = "workspace_id")
 	private Long workspaceId;
 
-	@Column(nullable = false)
+	/** 투어가 지워지면 비운다(그 녹화는 DELETING이 되어 곧 지워진다). */
 	private Long tourId;
 
 	/** 녹화 중일 때만 tourId. 유일 제약으로 투어당 진행 중인 녹화를 1개로 막는다. */
 	@Column(unique = true)
 	private Long activeTourId;
 
-	@Column(nullable = false)
+	/** 녹화자가 탈퇴하면 비운다(그 녹화는 DELETING이 되어 곧 지워진다). */
 	private Long recorderUserId;
 
 	@Column(nullable = false, length = 20)
@@ -115,7 +116,7 @@ public class TourRecording {
 	}
 
 	public boolean isRecorder(Long userId) {
-		return recorderUserId.equals(userId);
+		return userId != null && userId.equals(recorderUserId);
 	}
 
 	public boolean isPlayable() {

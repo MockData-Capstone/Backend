@@ -31,19 +31,25 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.time.Duration;
 import java.time.Instant;
-import java.util.LinkedHashMap;
+import java.util.Collection;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.stream.Collectors;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.context.event.EventListener;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.util.unit.DataSize;
 
 /**
@@ -77,6 +83,13 @@ public class RecordingService {
 	private final RecordingTicketService ticketService;
 	private final ChatService chatService;
 	private final ApplicationEventPublisher eventPublisher;
+	private final TransactionTemplate transactionTemplate;
+	/** AUTH-06 탈퇴한 회원의 녹화를 응답 뒤에 하나씩 지운다. */
+	private final ExecutorService purgePool = Executors.newSingleThreadExecutor(task -> {
+		Thread thread = new Thread(task, "recording-purge");
+		thread.setDaemon(true);
+		return thread;
+	});
 	private final Duration retention;
 	private final Duration uploadGrace;
 	private final long maxBytes;
@@ -94,6 +107,7 @@ public class RecordingService {
 		RecordingTicketService ticketService,
 		ChatService chatService,
 		ApplicationEventPublisher eventPublisher,
+		PlatformTransactionManager transactionManager,
 		@Value("${recording.retention:30d}") Duration retention,
 		@Value("${recording.upload-grace:2m}") Duration uploadGrace,
 		@Value("${recording.max-size:4GB}") DataSize maxSize,
@@ -110,6 +124,7 @@ public class RecordingService {
 		this.ticketService = ticketService;
 		this.chatService = chatService;
 		this.eventPublisher = eventPublisher;
+		this.transactionTemplate = new TransactionTemplate(transactionManager);
 		this.retention = retention;
 		this.uploadGrace = uploadGrace;
 		this.maxBytes = maxSize.toBytes();
@@ -329,7 +344,9 @@ public class RecordingService {
 	/** TOUR-09 녹화를 시작한 집보기 호스트, 녹화에 동의한 참여자, 그룹 호스트가 지운다. 끝나기 전에는 지울 수 없다(먼저 멈춘다). */
 	@Transactional
 	public void delete(Long recordingId, Long userId) {
+		// 이미 지우는 중인 녹화(DELETING)는 없는 것으로 본다.
 		TourRecording recording = recordingRepository.findForUpdate(recordingId)
+			.filter(r -> r.getStatus() != RecordingStatus.DELETING)
 			.orElseThrow(() -> new BusinessException(ErrorCode.RECORDING_NOT_FOUND));
 		WorkspaceMember member = workspaceAccess.requireMember(recording.getWorkspaceId(), userId);
 		if (recording.isActive()) {
@@ -347,7 +364,7 @@ public class RecordingService {
 	@Transactional
 	public int deleteExpired(Instant now) {
 		List<TourRecording> expired = recordingRepository.findAllByExpiresAtLessThanEqual(now).stream()
-			.filter(r -> !r.isActive())
+			.filter(r -> !r.isActive() && r.getStatus() != RecordingStatus.DELETING)
 			.toList();
 		deleteAll(expired);
 		return expired.size();
@@ -413,22 +430,66 @@ public class RecordingService {
 		}
 	}
 
-	/** WS-04 Workspace의 녹화를 조각까지 지운다. */
+	/** WS-04 Workspace의 녹화를 조각까지 지운다. 조각은 Workspace 삭제가 커밋된 뒤 백그라운드에서 지운다. */
 	@EventListener
 	@Transactional
 	public void onWorkspaceDeleting(WorkspaceDeletingEvent event) {
-		deleteAll(recordingRepository.findAllByWorkspaceId(event.workspaceId()));
+		purgeLater(recordingRepository.findAllByWorkspaceId(event.workspaceId()).stream().map(TourRecording::getId).toList());
 	}
 
 	/** AUTH-06 탈퇴한 회원이 녹화한 영상을 지운다. 첫 구간 녹화자이거나 한 구간이라도 녹화했으면 녹화 전체를 지운다. */
 	@EventListener
 	@Transactional
 	public void onUserWithdrawing(UserWithdrawingEvent event) {
-		Map<Long, TourRecording> recordings = new LinkedHashMap<>();
-		recordingRepository.findAllByRecorderUserId(event.userId()).forEach(r -> recordings.put(r.getId(), r));
-		recordingRepository.findAllById(segmentRepository.findRecordingIdsByRecorderUserId(event.userId()))
-			.forEach(r -> recordings.putIfAbsent(r.getId(), r));
-		deleteAll(List.copyOf(recordings.values()));
+		Set<Long> ids = new LinkedHashSet<>();
+		recordingRepository.findAllByRecorderUserId(event.userId()).forEach(r -> ids.add(r.getId()));
+		ids.addAll(segmentRepository.findRecordingIdsByRecorderUserId(event.userId()));
+		purgeLater(ids);
+	}
+
+	/**
+	 * 영상 조각(bytea)을 지우는 데 수십 초가 걸려서, 탈퇴·Workspace 삭제 transaction에서는 DELETING으로만 바꾸고
+	 * (목록·재생에서 바로 빠진다) 커밋된 뒤 백그라운드에서 지운다. 그 사이 서버가 멈추면 {@link RecordingScheduler}가 남은 것을 지운다.
+	 * 회원·투어·Workspace 행이 먼저 지워지면 녹화의 그 칸은 DB가 비운다(V5, SET NULL).
+	 */
+	private void purgeLater(Collection<Long> recordingIds) {
+		if (recordingIds.isEmpty()) {
+			return;
+		}
+		recordingRepository.markDeleting(recordingIds, RecordingStatus.DELETING);
+		TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+			@Override
+			public void afterCommit() {
+				purgePool.execute(() -> {
+					try {
+						purgeDeleting();
+					} catch (RuntimeException e) {
+						log.warn("지울 녹화(DELETING) 삭제 실패. 정리 스케줄러가 다시 지운다.", e);
+					}
+				});
+			}
+		});
+	}
+
+	/**
+	 * AUTH-06·WS-04 DELETING 녹화를 조각까지 지우고 지운 개수를 알려준다. 녹화마다 짧은 transaction으로 잠가 지워서,
+	 * 백그라운드와 스케줄러가 겹쳐도 같은 녹화를 두 번 지우지 않는다.
+	 */
+	public int purgeDeleting() {
+		int purged = 0;
+		for (TourRecording pending : recordingRepository.findAllByStatus(RecordingStatus.DELETING)) {
+			Boolean deleted = transactionTemplate.execute(status -> recordingRepository.findForUpdate(pending.getId())
+				.filter(r -> r.getStatus() == RecordingStatus.DELETING)
+				.map(r -> {
+					deleteAll(List.of(r));
+					return true;
+				})
+				.orElse(false));
+			if (Boolean.TRUE.equals(deleted)) {
+				purged++;
+			}
+		}
+		return purged;
 	}
 
 	/** 녹화를 끝내고 열려 있는 구간을 닫는다. 닫힌 구간도 잠깐은 늦게 온 조각을 받는다. */
