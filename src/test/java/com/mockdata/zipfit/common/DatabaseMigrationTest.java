@@ -42,7 +42,6 @@ class DatabaseMigrationTest extends AuthTestSupport {
 		assertThat(deleteRule("recording_chunk", "recording_id")).isEqualTo("CASCADE");
 		assertThat(deleteRule("recording_segment", "recording_id")).isEqualTo("CASCADE");
 		assertThat(deleteRule("notification", "user_id")).isEqualTo("NO ACTION");
-		assertThat(deleteRule("tour_recording", "tour_id")).isEqualTo("NO ACTION");
 	}
 
 	@Test
@@ -52,6 +51,24 @@ class DatabaseMigrationTest extends AuthTestSupport {
 			"select count(*) from information_schema.columns where table_schema = current_schema()"
 				+ " and (table_name like 'mini_game%' or (table_name = 'tour_session' and column_name = 'game_id'))",
 			Integer.class)).isZero();
+	}
+
+	@Test
+	@DisplayName("V5: 녹화가 가리키는 회원·투어·Workspace가 먼저 지워지면 그 칸을 비우고(SET NULL), 녹화 상태에 DELETING을 쓸 수 있다")
+	void deferredRecordingPurge() {
+		assertThat(jdbcTemplate.queryForObject(
+			"select count(*) from flyway_schema_history where version = '5' and success", Integer.class)).isEqualTo(1);
+		Map<String, String> setNull = Map.of(
+			"tour_recording.recorder_user_id", "tour_recording", "recording_segment.recorder_user_id", "recording_segment",
+			"tour_recording.workspace_id", "tour_recording", "tour_recording.tour_id", "tour_recording");
+		setNull.forEach((qualified, table) -> {
+			String column = qualified.substring(qualified.indexOf('.') + 1);
+			assertThat(deleteRule(table, column)).as(qualified).isEqualTo("SET NULL");
+			assertThat(nullable(table, column)).as(qualified).isEqualTo("YES");
+		});
+		assertThat(jdbcTemplate.queryForObject(
+			"select pg_get_constraintdef(oid) from pg_constraint where conname = 'tour_recording_status_check'",
+			String.class)).contains("DELETING");
 	}
 
 	@Test

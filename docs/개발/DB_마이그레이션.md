@@ -4,7 +4,7 @@
 
 ## 엔티티를 바꿀 때
 
-1. `develop`에서 가장 큰 번호를 확인한다. 2026-12-08 기준 V4다.
+1. `develop`에서 가장 큰 번호를 확인한다. 2026-12-14 기준 V5다.
 2. 다음 번호로 SQL 파일을 만든다. 예: `V5__add_vote_comment.sql`
 
    ```sql
@@ -27,6 +27,7 @@
 | `V2__foreign_keys.sql` | 외래 키 |
 | `V3__withdrawn_user.sql` | 탈퇴 회원 최소 정보 테이블 |
 | `V4__drop_mini_game.sql` | 미니게임 테이블 삭제 |
+| `V5__defer_recording_purge.sql` | 녹화의 녹화자·투어·Workspace와 구간의 녹화자 외래 키를 `SET NULL`로, 녹화 상태에 `DELETING` 추가 (탈퇴·Workspace 삭제 때 녹화를 응답 뒤에 지움) |
 
 ## 별첨
 
