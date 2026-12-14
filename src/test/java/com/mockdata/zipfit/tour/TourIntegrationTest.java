@@ -15,6 +15,7 @@ import com.mockdata.zipfit.common.event.WorkspaceEvent;
 import com.mockdata.zipfit.common.exception.ErrorCode;
 import com.mockdata.zipfit.support.ScenarioTestSupport;
 import com.mockdata.zipfit.tour.entity.TourEnums.ConnectionState;
+import com.mockdata.zipfit.tour.repository.TourRecordingRepository;
 import com.mockdata.zipfit.tour.service.TourEvent;
 import com.mockdata.zipfit.tour.service.TourScheduler;
 import com.mockdata.zipfit.tour.service.TourService;
@@ -50,6 +51,8 @@ class TourIntegrationTest extends ScenarioTestSupport {
 	TourService tourService;
 	@Autowired
 	TourScheduler tourScheduler;
+	@Autowired
+	TourRecordingRepository recordingRepository;
 	@Autowired
 	ApplicationEvents events;
 	@Autowired
@@ -212,7 +215,12 @@ class TourIntegrationTest extends ScenarioTestSupport {
 		mockMvc.perform(bearer(get("/api/workspaces/%d/tours".formatted(workspaceId)), host))
 			.andExpect(jsonPath("$.items[0].endReason").value("VISITOR_LEFT_WORKSPACE"));
 
+		// 녹화는 Workspace 삭제 응답 뒤 백그라운드에서 지운다.
 		mockMvc.perform(bearer(delete("/api/workspaces/" + workspaceId), host)).andExpect(status().isNoContent());
+		for (int i = 0; i < 100 && recordingRepository.count() > 0; i++) {
+			Thread.sleep(100);
+		}
+		assertThat(recordingRepository.count()).isZero();
 	}
 
 	@Test
