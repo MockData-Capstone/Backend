@@ -4,10 +4,12 @@ import com.mockdata.zipfit.tour.entity.RecordingEnums.RecordingStatus;
 import com.mockdata.zipfit.tour.entity.TourRecording;
 import jakarta.persistence.LockModeType;
 import java.time.Instant;
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Lock;
+import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 
 public interface TourRecordingRepository extends JpaRepository<TourRecording, Long> {
@@ -37,6 +39,14 @@ public interface TourRecordingRepository extends JpaRepository<TourRecording, Lo
 	List<TourRecording> findAllByWorkspaceId(Long workspaceId);
 
 	List<TourRecording> findAllByRecorderUserId(Long userId);
+
+	/**
+	 * AUTH-06·WS-04 곧 지울 녹화로 바로 표시한다(녹화 중이었으면 투어와의 연결도 끊는다).
+	 * 엔티티를 바꾸면 나중에 행 전체를 다시 써서, 같은 transaction에서 먼저 지운 회원·투어·Workspace ID를 되살리려다 외래 키에 걸린다.
+	 */
+	@Modifying(flushAutomatically = true)
+	@Query("update TourRecording r set r.status = :status, r.activeTourId = null where r.id in :ids")
+	int markDeleting(Collection<Long> ids, RecordingStatus status);
 
 	/** 남아 있는 녹화의 크기 합(바이트). 투어를 시작할 때 저장 공간 상한과 비교한다. */
 	@Query("select coalesce(sum(r.sizeBytes), 0) from TourRecording r")
