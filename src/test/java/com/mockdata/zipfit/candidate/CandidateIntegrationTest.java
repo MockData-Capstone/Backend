@@ -35,8 +35,11 @@ import com.mockdata.zipfit.location.place.PlaceSearchClient.Place;
 import com.mockdata.zipfit.recommendation.entity.Recommendation;
 import com.mockdata.zipfit.recommendation.repository.AnalysisRepository;
 import com.mockdata.zipfit.recommendation.repository.RecommendationRepository;
+import com.mockdata.zipfit.rentdeal.AddressLocator.FoundAddress;
+import com.mockdata.zipfit.rentdeal.RentDealException;
 import java.time.Instant;
 import java.util.List;
+import java.util.Optional;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -129,6 +132,72 @@ class CandidateIntegrationTest extends AuthTestSupport {
 		String outsider = signupLocal("out@zipfit.com", "password1", "외부인").accessToken();
 		add(outsider, f.workspaceId(), f.recommendationIds().get(0))
 			.andExpect(status().isForbidden());
+	}
+
+	@Test
+	@DisplayName("CAND-01 검색한 집 주소를 후보지로 추가하면 건물 이름으로 저장하고 입지를 분석한다. 같은 주소는 다시 추가할 수 없다")
+	void addByAddress() throws Exception {
+		Fixture f = analyzedWorkspace();
+		given(addressLocator.available()).willReturn(true);
+		given(addressLocator.search("대구 남구 명덕로 100")).willReturn(Optional.of(new FoundAddress(
+			35.8501, 128.5802, "대구 남구 대명동 1234-5", "대구 남구 명덕로 100", "대명빌라")));
+
+		addAddress(f.host(), f.workspaceId(), "  대구 남구 명덕로 100 ")
+			.andExpect(status().isCreated())
+			.andExpect(jsonPath("$.name").value("대명빌라"))
+			.andExpect(jsonPath("$.recommendationId").doesNotExist())
+			.andExpect(jsonPath("$.latitude").value(35.8501))
+			.andExpect(jsonPath("$.longitude").value(128.5802))
+			.andExpect(jsonPath("$.addedBy.nickname").value("호스트"))
+			.andExpect(jsonPath("$.location.vehicleAccess.access").exists());
+		addAddress(f.guest(), f.workspaceId(), "대구 남구 명덕로 100")
+			.andExpect(status().isConflict())
+			.andExpect(jsonPath("$.code").value(ErrorCode.DUPLICATE_CANDIDATE.name()));
+		assertThat(eventTypes()).containsOnlyOnce(CandidateService.CANDIDATE_ADDED);
+	}
+
+	@Test
+	@DisplayName("CAND-01 건물 이름이 없는 주소는 도로명 주소를 이름으로 쓴다")
+	void addByAddressWithoutBuildingName() throws Exception {
+		Fixture f = analyzedWorkspace();
+		given(addressLocator.available()).willReturn(true);
+		given(addressLocator.search("대명동 1234-6")).willReturn(Optional.of(new FoundAddress(
+			35.8502, 128.5803, "대구 남구 대명동 1234-6", "대구 남구 명덕로 102", null)));
+
+		addAddress(f.host(), f.workspaceId(), "대명동 1234-6")
+			.andExpect(status().isCreated())
+			.andExpect(jsonPath("$.name").value("대구 남구 명덕로 102"));
+	}
+
+	@Test
+	@DisplayName("CAND-01 주소 추가: 못 찾은 주소 404, 카카오 실패 503, 둘 다·둘 다 없음·100자 초과 400, 멤버가 아니면 403")
+	void addByAddressRejected() throws Exception {
+		Fixture f = analyzedWorkspace();
+		given(addressLocator.available()).willReturn(true);
+		given(addressLocator.search("없는 주소")).willReturn(Optional.empty());
+		given(addressLocator.search("카카오 장애")).willThrow(new RentDealException("down"));
+
+		addAddress(f.host(), f.workspaceId(), "없는 주소")
+			.andExpect(status().isNotFound())
+			.andExpect(jsonPath("$.code").value(ErrorCode.ADDRESS_NOT_FOUND.name()));
+		addAddress(f.host(), f.workspaceId(), "카카오 장애")
+			.andExpect(status().isServiceUnavailable())
+			.andExpect(jsonPath("$.code").value(ErrorCode.ADDRESS_SEARCH_UNAVAILABLE.name()));
+		String path = "/api/workspaces/%d/candidates".formatted(f.workspaceId());
+		mockMvc.perform(json(bearer(post(path), f.host()),
+				"{\"recommendationId\":%d,\"address\":\"대명동\"}".formatted(f.recommendationIds().get(0))))
+			.andExpect(status().isBadRequest())
+			.andExpect(jsonPath("$.code").value(ErrorCode.INVALID_INPUT.name()));
+		mockMvc.perform(json(bearer(post(path), f.host()), "{\"address\":\"  \"}"))
+			.andExpect(status().isBadRequest())
+			.andExpect(jsonPath("$.code").value(ErrorCode.INVALID_INPUT.name()));
+		addAddress(f.host(), f.workspaceId(), "가".repeat(101))
+			.andExpect(status().isBadRequest())
+			.andExpect(jsonPath("$.code").value(ErrorCode.INVALID_INPUT.name()));
+		String outsider = signupLocal("out@zipfit.com", "password1", "외부인").accessToken();
+		addAddress(outsider, f.workspaceId(), "없는 주소")
+			.andExpect(status().isForbidden());
+		assertThat(candidateRepository.count()).isZero();
 	}
 
 	@Test
@@ -416,6 +485,11 @@ class CandidateIntegrationTest extends AuthTestSupport {
 	private ResultActions add(String token, Long workspaceId, Long recommendationId) throws Exception {
 		return mockMvc.perform(json(bearer(post("/api/workspaces/%d/candidates".formatted(workspaceId)), token),
 			"{\"recommendationId\":%d}".formatted(recommendationId)));
+	}
+
+	private ResultActions addAddress(String token, Long workspaceId, String address) throws Exception {
+		return mockMvc.perform(json(bearer(post("/api/workspaces/%d/candidates".formatted(workspaceId)), token),
+			"{\"address\":\"%s\"}".formatted(address)));
 	}
 
 	private static Long candidateIdOf(ResultActions result) throws Exception {

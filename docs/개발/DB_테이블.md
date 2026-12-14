@@ -16,7 +16,7 @@ PostgreSQL을 쓴다. 전체 컬럼은 `src/main/resources/db/migration`의 SQL�
 |---|---|---|
 | `workspace_member` | `UNIQUE (workspace_id, user_id)` | 중복 참여 방지 |
 | `invitation` | `UNIQUE (token)`, `workspace_id` 인덱스 | 초대 링크 조회 (MEM-01) |
-| `chat_message` | `UNIQUE (workspace_id, sender_id, client_message_id)` | 다시 보낸 메시지를 두 번 저장하지 않는다. 작성자가 탈퇴하면 `content`만 지운다 (NFR-016) |
+| `chat_message` | `UNIQUE (workspace_id, sender_id, client_message_id)` | 다시 보낸 메시지를 두 번 저장하지 않는다. 작성자가 탈퇴하면 `content`와 공유한 집 주소 카드(`place_*`, V6)를 지운다 (NFR-016) |
 
 ## 추천·후보지·투표·조건
 

@@ -3,6 +3,7 @@ package com.mockdata.zipfit.chat.entity;
 import com.mockdata.zipfit.auth.entity.User;
 import com.mockdata.zipfit.workspace.entity.Workspace;
 import jakarta.persistence.Column;
+import jakarta.persistence.Embedded;
 import jakarta.persistence.Entity;
 import jakarta.persistence.FetchType;
 import jakarta.persistence.GeneratedValue;
@@ -69,6 +70,10 @@ public class ChatMessage {
 	@Column(name = "tour_id")
 	private Long tourId;
 
+	/** 대화에 공유한 집 주소 카드. 일반 메시지면 null */
+	@Embedded
+	private SharedPlace place;
+
 	@CreationTimestamp
 	@Column(nullable = false, updatable = false)
 	private Instant createdAt;
@@ -79,5 +84,11 @@ public class ChatMessage {
 		this.clientMessageId = clientMessageId;
 		this.content = content;
 		this.tourId = tourId;
+	}
+
+	public ChatMessage(Workspace workspace, User sender, String clientMessageId, String content, Long tourId,
+		SharedPlace place) {
+		this(workspace, sender, clientMessageId, content, tourId);
+		this.place = place;
 	}
 }

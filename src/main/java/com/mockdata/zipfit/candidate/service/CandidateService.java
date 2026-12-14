@@ -14,7 +14,9 @@ import com.mockdata.zipfit.common.event.WorkspaceEvent;
 import com.mockdata.zipfit.common.exception.BusinessException;
 import com.mockdata.zipfit.common.exception.ErrorCode;
 import com.mockdata.zipfit.location.service.LocationAnalyzer;
+import com.mockdata.zipfit.location.service.AddressLocationService;
 import com.mockdata.zipfit.recommendation.entity.Recommendation;
+import com.mockdata.zipfit.rentdeal.AddressLocator.FoundAddress;
 import com.mockdata.zipfit.recommendation.service.CandidateLookup;
 import com.mockdata.zipfit.recommendation.service.RecommendationService;
 import com.mockdata.zipfit.workspace.entity.WorkspaceMember;
@@ -28,6 +30,7 @@ import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.ObjectProvider;
@@ -56,7 +59,11 @@ public class CandidateService implements CandidateLookup {
 	static final int DELETE_ORDER = 100;
 
 	private final CandidateRepository candidateRepository;
+	/** candidate.place_name 칸 길이 */
+	private static final int PLACE_NAME_MAX_LENGTH = 100;
+
 	private final RecommendationService recommendationService;
+	private final AddressLocationService addressLocationService;
 	private final WorkspaceAccess workspaceAccess;
 	private final LocationAnalyzer locationAnalyzer;
 	private final ObjectProvider<VoteSummaryProvider> voteSummaryProvider;
@@ -88,8 +95,30 @@ public class CandidateService implements CandidateLookup {
 		if (!recommendation.hasCoordinates()) {
 			throw new BusinessException(ErrorCode.NO_COORDINATES);
 		}
-		if (candidateRepository.existsByWorkspaceIdAndLatitudeAndLongitude(
-			workspaceId, recommendation.getLatitude(), recommendation.getLongitude())) {
+		return save(workspaceId, userId, recommendation.getId(), recommendation.getPlaceName(),
+			recommendation.getLatitude(), recommendation.getLongitude(), recommendation.getKakaoPlaceId());
+	}
+
+	/**
+	 * CAND-01 LOC-03 주소 검색으로 확인한 집 주소를 후보지로 추가한다. 이름은 건물·장소 이름, 없으면 도로명(없으면 지번) 주소다.
+	 * 주소를 찾지 못하면 404 ADDRESS_NOT_FOUND, 카카오를 부르지 못하면 503 ADDRESS_SEARCH_UNAVAILABLE.
+	 */
+	public CandidateResponse addByAddress(Long workspaceId, Long userId, String address) {
+		workspaceAccess.requireMember(workspaceId, userId);
+		FoundAddress found = addressLocationService.find(address.strip());
+		String name = Stream.of(found.placeName(), found.roadAddress(), found.address())
+			.filter(value -> value != null && !value.isBlank())
+			.findFirst()
+			.orElse(address.strip());
+		if (name.length() > PLACE_NAME_MAX_LENGTH) {
+			name = name.substring(0, PLACE_NAME_MAX_LENGTH);
+		}
+		return save(workspaceId, userId, null, name, found.latitude(), found.longitude(), null);
+	}
+
+	private CandidateResponse save(Long workspaceId, Long userId, Long recommendationId, String placeName,
+		double latitude, double longitude, String kakaoPlaceId) {
+		if (candidateRepository.existsByWorkspaceIdAndLatitudeAndLongitude(workspaceId, latitude, longitude)) {
 			throw new BusinessException(ErrorCode.DUPLICATE_CANDIDATE);
 		}
 
@@ -98,8 +127,7 @@ public class CandidateService implements CandidateLookup {
 			added = transactionTemplate.execute(status -> {
 				WorkspaceMember member = workspaceAccess.requireMember(workspaceId, userId);
 				Candidate saved = candidateRepository.saveAndFlush(new Candidate(
-					member.getWorkspace(), recommendation.getId(), recommendation.getPlaceName(),
-					recommendation.getLatitude(), recommendation.getLongitude(), recommendation.getKakaoPlaceId(),
+					member.getWorkspace(), recommendationId, placeName, latitude, longitude, kakaoPlaceId,
 					member.getUser(), null
 				));
 				analyzing.add(saved.getId());
@@ -113,14 +141,13 @@ public class CandidateService implements CandidateLookup {
 		}
 		Long candidateId = added.candidateId();
 		if (!analyzeAsync) {
-			analyzeInBackground(workspaceId, candidateId, recommendation.getLatitude(), recommendation.getLongitude());
+			analyzeInBackground(workspaceId, candidateId, latitude, longitude);
 			return transactionTemplate.execute(status -> candidateRepository.findById(candidateId)
 				.map(c -> CandidateResponse.of(c, VoteSummary.EMPTY))
 				.orElse(added));
 		}
 		try {
-			backgroundPool.execute(() -> analyzeInBackground(workspaceId, candidateId,
-				recommendation.getLatitude(), recommendation.getLongitude()));
+			backgroundPool.execute(() -> analyzeInBackground(workspaceId, candidateId, latitude, longitude));
 		} catch (RejectedExecutionException e) {
 			// 서버가 내려가는 중이다. 빈 일조·소음은 다음 시작 때 LocationBackfillService가 채운다.
 			analyzing.remove(candidateId);
